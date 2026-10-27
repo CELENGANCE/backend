@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS savings_goals (
     current_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
     deadline DATE NULL,
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -66,6 +66,37 @@ CREATE TABLE IF NOT EXISTS financial_profiles (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_monthly_allocations (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    allocation_year SMALLINT UNSIGNED NOT NULL,
+    allocation_month TINYINT UNSIGNED NOT NULL,
+    needs_percent TINYINT UNSIGNED NOT NULL,
+    savings_percent TINYINT UNSIGNED NOT NULL,
+    invest_percent TINYINT UNSIGNED NOT NULL,
+    needs_amount DECIMAL(15, 2) NOT NULL,
+    savings_amount DECIMAL(15, 2) NOT NULL,
+    invest_amount DECIMAL(15, 2) NOT NULL,
+    applied TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY unique_user_allocation_period (user_id, allocation_year, allocation_month),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_goal_contributions (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    allocation_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    goal_id BIGINT UNSIGNED NOT NULL,
+    amount DECIMAL(15, 2) NOT NULL,
+    created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY unique_allocation_goal (allocation_id, goal_id),
+    FOREIGN KEY (allocation_id) REFERENCES ai_monthly_allocations(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (goal_id) REFERENCES savings_goals(id) ON DELETE CASCADE
 );
 
 INSERT IGNORE INTO categories (name, type) VALUES

@@ -1,9 +1,173 @@
 const db = require('../config/database');
+const { analyzeFinancialSituation } = require('../services/financialService');
+const { analyzeWithAI } = require('../services/aiService');
+const {
+    calculateAllocation,
+    parseAiResponse
+} = require('../services/allocationService');
+
+async function persistMonthlyAllocation(userId, year, month, proposedAllocation) {
+    const connection = await db.getConnection();
+    try {
+        await connection.beginTransaction();
+        await connection.query(
+            `INSERT IGNORE INTO ai_monthly_allocations
+                (user_id, allocation_year, allocation_month, needs_percent, savings_percent,
+                 invest_percent, needs_amount, savings_amount, invest_amount, applied)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+            [
+                userId,
+                year,
+                month,
+                proposedAllocation.needs.percentage,
+                proposedAllocation.savings.percentage,
+                proposedAllocation.invest.percentage,
+                proposedAllocation.needs.amount,
+                proposedAllocation.savings.amount,
+                proposedAllocation.invest.amount
+            ]
+        );
+
+        const [allocationRows] = await connection.query(
+            `SELECT * FROM ai_monthly_allocations
+             WHERE user_id = ? AND allocation_year = ? AND allocation_month = ?
+             FOR UPDATE`,
+            [userId, year, month]
+        );
+        const allocation = allocationRows[0];
+
+        if (Number(allocation.applied) === 0) {
+            await connection.query(
+                'UPDATE ai_monthly_allocations SET applied = 1 WHERE id = ?',
+                [allocation.id]
+            );
+        }
+
+        const [contributions] = await connection.query(
+            `SELECT c.goal_id, g.name AS goal_name, c.amount
+             FROM ai_goal_contributions c
+             JOIN savings_goals g ON g.id = c.goal_id
+             WHERE c.allocation_id = ?
+             ORDER BY g.deadline ASC, g.id ASC`,
+            [allocation.id]
+        );
+        const contributionsTotal = contributions.reduce(
+            (total, contribution) => total + Number(contribution.amount),
+            0
+        );
+        await connection.commit();
+
+        return {
+            month: Number(allocation.allocation_month),
+            year: Number(allocation.allocation_year),
+            needs: {
+                percentage: Number(allocation.needs_percent),
+                amount: Number(allocation.needs_amount)
+            },
+            savings: {
+                percentage: Number(allocation.savings_percent),
+                amount: Number(allocation.savings_amount)
+            },
+            remaining_savings_amount: Math.max(
+                Number(allocation.savings_amount) - contributionsTotal,
+                0
+            ),
+            invest: {
+                percentage: Number(allocation.invest_percent),
+                amount: Number(allocation.invest_amount)
+            },
+            goal_contributions: contributions.map((contribution) => ({
+                goal_id: Number(contribution.goal_id),
+                goal_name: contribution.goal_name,
+                amount: Number(contribution.amount)
+            }))
+        };
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
+exports.analyzeWithAIController = async (req, res) => {
+    try {
+        const financialData = req.body;
+
+        if (
+            !financialData ||
+            typeof financialData !== 'object' ||
+            Array.isArray(financialData) ||
+            Object.keys(financialData).length === 0
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Financial data is required'
+            });
+        }
+
+        const result = await analyzeWithAI(financialData);
+
+        return res.status(200).json({
+            success: true,
+            data: result
+        });
+    } catch (error) {
+        console.error('AI analysis error:', error);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to analyze financial data with AI'
+        });
+    }
+};
+
+exports.analyzeFinance = async (req, res) => {
+    try {
+        const {
+            income,
+            expenses,
+            current_savings,
+            current_investments,
+            goals
+        } = req.body;
+
+        if (income === undefined) {
+            return res.status(400).json({
+                success: false,
+                message: 'Income is required'
+            });
+        }
+
+        const analysis = analyzeFinancialSituation({
+            income,
+            expenses,
+            current_savings,
+            current_investments,
+            goals
+        });
+
+        return res.status(200).json({
+            success: true,
+            data: analysis
+        });
+    } catch (error) {
+        console.error('Financial analysis error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to analyze financial data'
+        });
+    }
+};
 
 // get financial advice 
 exports.getFinancialAdvice = async (req, res) => {
     try {
         const userId = req.user.id; // Assuming you have user ID in the request object
+        const [periodRows] = await db.query(
+            'SELECT YEAR(CURDATE()) AS year, MONTH(CURDATE()) AS month'
+        );
+        const { year, month } = periodRows[0];
         const [summary] = await db.query('SELECT type, COALESCE(SUM(amount), 0) as total FROM transactions WHERE user_id = ? GROUP BY type', [userId]);
         
         let income = 0;
@@ -21,19 +185,44 @@ exports.getFinancialAdvice = async (req, res) => {
 
         const balance = income - expense;
 
+        const [profiles] = await db.query(
+            'SELECT income FROM financial_profiles WHERE user_id = ?',
+            [userId]
+        );
+        const [monthlyTransactions] = await db.query(
+            `SELECT type, COALESCE(SUM(amount), 0) AS total
+             FROM transactions
+             WHERE user_id = ? AND YEAR(transaction_date) = ? AND MONTH(transaction_date) = ?
+             GROUP BY type`,
+            [userId, year, month]
+        );
+        const monthlyIncomeFromTransactions = Number(
+            monthlyTransactions.find((item) => item.type === 'income')?.total || 0
+        );
+        const monthlyIncome = Number(profiles[0]?.income) || monthlyIncomeFromTransactions;
+        const monthlyExpense = Number(
+            monthlyTransactions.find((item) => item.type === 'expense')?.total || 0
+        );
+
         // expense by category
         const [categories] = await db.query('SELECT c.name AS category, SUM(t.amount) AS total FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.user_id = ? AND t.type = "expense" GROUP BY c.id, c.name ORDER BY total DESC', [userId]);
 
         // Budget
-        const currentDate = new Date();
-
-        const month = currentDate.getMonth() + 1; // getMonth() returns 0-11
-        const year = currentDate.getFullYear();
-
         const [budget] = await db.query('SELECT b.amount AS budget_amount, c.name AS category FROM budgets b JOIN categories c ON b.category_id = c.id WHERE b.user_id = ? AND b.month = ? AND b.year = ?', [userId, month, year]);
 
         //Savings Goals
         const [goals] = await db.query('SELECT id, name, target_amount, current_amount, deadline FROM savings_goals WHERE user_id = ? ORDER BY deadline ASC', [userId]);
+
+        const financialAnalysis = analyzeFinancialSituation({
+            income,
+            expenses: expense,
+            current_savings: goals.reduce(
+                (total, goal) => total + Number(goal.current_amount || 0),
+                0
+            ),
+            current_investments: 0,
+            goals
+        });
 
         //generate advice
         const advice = [];
@@ -160,11 +349,42 @@ exports.getFinancialAdvice = async (req, res) => {
 
         let recommendedSaving = 0;
 
-        if (income > 0) {
+        if (monthlyIncome > 0) {
 
             recommendedSaving =
-                Math.round(income * 0.2);
+            Math.round(monthlyIncome * 0.2);
         }
+
+        let aiInsights = null;
+        let aiError = null;
+        try {
+            aiInsights = await analyzeWithAI({
+                financial_summary: { income, expense, balance },
+                monthly_budget_context: {
+                    income: monthlyIncome,
+                    expense: monthlyExpense,
+                    month,
+                    year
+                },
+                spending_by_category: categories,
+                budgets: budgetAnalysis,
+                savings_goals: goals,
+                financial_analysis: financialAnalysis,
+                recommended_monthly_saving: recommendedSaving,
+                advice
+            });
+        } catch (error) {
+            console.error('AI insight generation failed:', error);
+            aiError = 'AI analysis is temporarily unavailable';
+        }
+
+        const proposedAllocation = calculateAllocation(monthlyIncome, parseAiResponse(aiInsights));
+        const aiAllocation = await persistMonthlyAllocation(
+            userId,
+            year,
+            month,
+            proposedAllocation
+        );
 
 
         // =========================
@@ -191,8 +411,16 @@ exports.getFinancialAdvice = async (req, res) => {
                 savings_goals:
                     goals,
 
+                financial_analysis: financialAnalysis,
+
+                ai_insights: aiInsights,
+
+                ai_error: aiError,
+
+                ai_allocation: aiAllocation,
+
                 recommended_monthly_saving:
-                    recommendedSaving,
+                    Math.round(monthlyIncome * 0.2),
 
                 advice
             }

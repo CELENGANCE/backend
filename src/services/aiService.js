@@ -1,0 +1,67 @@
+// services/aiService.js
+
+const OpenAI = require("openai");
+
+const client = new OpenAI({
+    apiKey: process.env.AI_API_KEY
+});
+
+
+async function analyzeWithAI(financialData) {
+
+    const prompt = `
+You are a personal finance assistant inside a finance management application.
+
+Analyze the following financial data.
+
+IMPORTANT RULES:
+- Use only the financial data provided.
+- Do not invent income, expenses, savings, or goals.
+- Do not change calculated numbers.
+- Explain the financial situation in simple language.
+- Provide practical budgeting suggestions.
+- Clearly distinguish calculations from recommendations.
+- Do not guarantee investment returns.
+- Do not tell the user to buy a specific financial asset.
+
+FINANCIAL DATA:
+
+${JSON.stringify(financialData, null, 2)}
+
+Return your response as JSON with this structure:
+
+{
+    "summary": "short explanation",
+    "goal_analysis": "analysis of the financial goals",
+    "recommendations": [
+        "recommendation 1",
+        "recommendation 2",
+        "recommendation 3"
+    ],
+    "allocation_suggestion": {
+        "needs_percent": 50,
+        "savings_percent": 30,
+        "invest_percent": 20
+    }
+}
+
+The three allocation percentages must be non-negative integers that add up to 100.
+Base the split on monthly income, monthly spending, and the user's goals. Savings
+will be applied to active goals by the application. Do not include currency amounts.
+`;
+
+
+    const response =
+        await client.responses.create({
+            model: "gpt-5-mini",
+            input: prompt
+        });
+
+
+    return response.output_text
+}
+
+
+module.exports = {
+    analyzeWithAI
+};

@@ -1,27 +1,38 @@
 const db = require('../config/database');
+const {
+    exceedsSavingsAllocation,
+    reconcileGoalContributions
+} = require('../services/allocationService');
 
 //create savings goal
 exports.createGoal = async (req, res) => {
     try {
-        const userId = req.user.id; // Assuming you have user ID in the request object
+        const userId = req.user.id;
         const { name, target_amount, deadline } = req.body;
+        const goalName = typeof name === 'string' ? name.trim() : '';
+        const targetAmount = Number(target_amount);
 
-        if (!name || !target_amount || !deadline) {
+        if (
+            !goalName ||
+            !Number.isFinite(targetAmount) ||
+            targetAmount <= 0 ||
+            !deadline
+        ) {
             return res.status(400).json({
                 success: false,
-                message: 'Name, target amount, and deadline are required'
+                message: 'A valid name, positive target amount, and deadline are required'
             });
         }
 
-        const [result] = await db.query('INSERT INTO savings_goals (user_id, name, target_amount,current_amount, deadline, created_at, updated_at) VALUES (?, ?, ?, 0, ?, NOW(), NOW())', [userId, name, target_amount, deadline]);
+        const [result] = await db.query('INSERT INTO savings_goals (user_id, name, target_amount,current_amount, deadline, created_at, updated_at) VALUES (?, ?, ?, 0, ?, NOW(), NOW())', [userId, goalName, targetAmount, deadline]);
 
         res.status(201).json({
             success: true,
             message: 'Savings goal created successfully',
             data: {
                 id: result.insertId,
-                name,
-                target_amount,
+                name: goalName,
+                target_amount: targetAmount,
                 current_amount: 0,
                 deadline
             }
@@ -106,21 +117,49 @@ exports.getGoalById = async (req, res) => {
 
 // add amount to savings goal
 exports.addAmountToGoal = async (req, res) => {
+    let connection;
+    let transactionStarted = false;
     try {
-        const userId = req.user.id; // Assuming you have user ID in the request object
+        const userId = req.user.id;
         const goalId = req.params.id;
-        const { amount } = req.body;
+        const amount = Number(req.body.amount);
 
-        if (!amount || Number(amount) <= 0) {
+        if (!Number.isFinite(amount) || amount <= 0) {
             return res.status(400).json({
                 success: false,
                 message: 'Amount must be a positive number'
             });
         }
 
-        const [goals] = await db.query('SELECT * FROM savings_goals WHERE id = ? AND user_id = ?', [goalId, userId]);
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+        transactionStarted = true;
 
+        const [allocations] = await connection.query(
+            `SELECT id, savings_amount
+             FROM ai_monthly_allocations
+             WHERE user_id = ?
+               AND allocation_year = YEAR(CURDATE())
+               AND allocation_month = MONTH(CURDATE())
+             FOR UPDATE`,
+            [userId]
+        );
+        if (allocations.length === 0) {
+            await connection.rollback();
+            transactionStarted = false;
+            return res.status(409).json({
+                success: false,
+                message: 'AI savings allocation is not available for this month'
+            });
+        }
+
+        const [goals] = await connection.query(
+            'SELECT * FROM savings_goals WHERE id = ? AND user_id = ? FOR UPDATE',
+            [goalId, userId]
+        );
         if (goals.length === 0) {
+            await connection.rollback();
+            transactionStarted = false;
             return res.status(404).json({
                 success: false,
                 message: 'Savings goal not found'
@@ -128,26 +167,274 @@ exports.addAmountToGoal = async (req, res) => {
         }
 
         const goal = goals[0];
+        const remainingGoalAmount = Math.max(
+            Number(goal.target_amount) - Number(goal.current_amount),
+            0
+        );
+        if (amount > remainingGoalAmount) {
+            await connection.rollback();
+            transactionStarted = false;
+            return res.status(400).json({
+                success: false,
+                message: 'Amount exceeds the remaining goal target'
+            });
+        }
+
+        const allocation = allocations[0];
+        const [contributionRows] = await connection.query(
+            `SELECT COALESCE(SUM(amount), 0) AS total
+             FROM ai_goal_contributions
+             WHERE allocation_id = ? AND user_id = ?`,
+            [allocation.id, userId]
+        );
+        const currentContributions = Number(contributionRows[0].total);
+        if (
+            exceedsSavingsAllocation(
+                amount,
+                currentContributions,
+                allocation.savings_amount
+            )
+        ) {
+            await connection.rollback();
+            transactionStarted = false;
+            return res.status(400).json({
+                success: false,
+                message: 'Nominal melebihi savings allocation'
+            });
+        }
 
         const newAmount = Number(goal.current_amount) + Number(amount);
-
-        await db.query('UPDATE savings_goals SET current_amount = ?, updated_at = NOW() WHERE id = ? AND user_id = ?', [newAmount, goalId, userId]);
+        await connection.query(
+            'UPDATE savings_goals SET current_amount = ?, updated_at = NOW() WHERE id = ? AND user_id = ?',
+            [newAmount, goalId, userId]
+        );
+        await connection.query(
+            `INSERT INTO ai_goal_contributions (allocation_id, user_id, goal_id, amount)
+             VALUES (?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE amount = amount + VALUES(amount)`,
+            [allocation.id, userId, goalId, amount]
+        );
+        const remainingSavingsAmount = Math.max(
+            Number(allocation.savings_amount) - currentContributions - amount,
+            0
+        );
+        await connection.commit();
+        transactionStarted = false;
 
         res.json({
             success: true,
             message: 'Money added to savings goal successfully',
             data: {
                 current_amount: newAmount,
-                remaining_amount: Math.max(Number(goal.target_amount) - newAmount, 0), // Ensure remaining amount is not negative
-                completed: newAmount >= Number(goal.target_amount) // Check if the goal is completed
+                remaining_amount: Math.max(Number(goal.target_amount) - newAmount, 0),
+                completed: newAmount >= Number(goal.target_amount),
+                remaining_savings_amount: remainingSavingsAmount
             }
         });
     } catch (error) {
+        if (connection && transactionStarted) {
+            await connection.rollback();
+        }
         console.error(error);
         res.status(500).json({
             success: false,
             message: 'Server Error'
         });
+    } finally {
+        if (connection) connection.release();
+    }
+};
+
+exports.allocateSavingsToGoals = async (req, res) => {
+    let connection;
+    let transactionStarted = false;
+    try {
+        const userId = req.user.id;
+        const allocations = req.body.allocations;
+        if (
+            !Array.isArray(allocations) ||
+            allocations.length === 0 ||
+            allocations.some((item) =>
+                !item ||
+                !Number.isInteger(Number(item.goal_id)) ||
+                Number(item.goal_id) <= 0 ||
+                !Number.isSafeInteger(Number(item.amount)) ||
+                Number(item.amount) < 0
+            )
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Provide goal allocations with non-negative whole-number amounts'
+            });
+        }
+
+        const normalized = allocations.map((item) => ({
+            goalId: Number(item.goal_id),
+            amount: Number(item.amount)
+        }));
+        const goalIds = normalized.map((item) => item.goalId);
+        if (new Set(goalIds).size !== goalIds.length) {
+            return res.status(400).json({
+                success: false,
+                message: 'Each goal can only appear once per allocation'
+            });
+        }
+
+        const requestedTotal = normalized.reduce(
+            (total, item) => total + item.amount,
+            0
+        );
+        if (!Number.isSafeInteger(requestedTotal)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Allocation amount is too large'
+            });
+        }
+
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+        transactionStarted = true;
+
+        const [allocationRows] = await connection.query(
+            `SELECT id, savings_amount
+             FROM ai_monthly_allocations
+             WHERE user_id = ?
+               AND allocation_year = YEAR(CURDATE())
+               AND allocation_month = MONTH(CURDATE())
+             FOR UPDATE`,
+            [userId]
+        );
+        if (allocationRows.length === 0) {
+            await connection.rollback();
+            transactionStarted = false;
+            return res.status(409).json({
+                success: false,
+                message: 'AI savings allocation is not available for this month'
+            });
+        }
+
+        const allocation = allocationRows[0];
+        const [contributionRows] = await connection.query(
+            `SELECT goal_id, amount
+             FROM ai_goal_contributions
+             WHERE allocation_id = ? AND user_id = ?
+             FOR UPDATE`,
+            [allocation.id, userId]
+        );
+        const reconciliation = reconcileGoalContributions(
+            normalized,
+            contributionRows
+        );
+        if (!Number.isSafeInteger(reconciliation.total)) {
+            await connection.rollback();
+            transactionStarted = false;
+            return res.status(400).json({
+                success: false,
+                message: 'Allocation amount is too large'
+            });
+        }
+        if (
+            reconciliation.total > Number(allocation.savings_amount)
+        ) {
+            await connection.rollback();
+            transactionStarted = false;
+            return res.status(400).json({
+                success: false,
+                message: 'Nominal melebihi savings allocation'
+            });
+        }
+
+        const [goals] = await connection.query(
+            `SELECT id, target_amount, current_amount
+             FROM savings_goals
+             WHERE user_id = ? AND id IN (?)
+             ORDER BY id ASC
+             FOR UPDATE`,
+            [userId, goalIds]
+        );
+        if (goals.length !== goalIds.length) {
+            await connection.rollback();
+            transactionStarted = false;
+            return res.status(404).json({
+                success: false,
+                message: 'One or more savings goals were not found'
+            });
+        }
+
+        const goalsById = new Map(
+            goals.map((goal) => [Number(goal.id), goal])
+        );
+        for (const item of normalized) {
+            const goal = goalsById.get(item.goalId);
+            const currentContribution = reconciliation.updates.find(
+                (update) => update.goalId === item.goalId
+            ).previousAmount;
+            const adjustedCurrentAmount =
+                Number(goal.current_amount) + item.amount - currentContribution;
+            if (
+                adjustedCurrentAmount < 0 ||
+                adjustedCurrentAmount > Number(goal.target_amount)
+            ) {
+                await connection.rollback();
+                transactionStarted = false;
+                return res.status(400).json({
+                    success: false,
+                    message: 'Allocation exceeds the remaining goal target'
+                });
+            }
+        }
+
+        for (const item of normalized) {
+            const goal = goalsById.get(item.goalId);
+            const update = reconciliation.updates.find(
+                (entry) => entry.goalId === item.goalId
+            );
+            const currentAmount = Number(goal.current_amount) + update.delta;
+            await connection.query(
+                `UPDATE savings_goals
+                 SET current_amount = ?, updated_at = NOW()
+                 WHERE id = ? AND user_id = ?`,
+                [currentAmount, item.goalId, userId]
+            );
+            await connection.query(
+                `INSERT INTO ai_goal_contributions
+                    (allocation_id, user_id, goal_id, amount)
+                 VALUES (?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE amount = VALUES(amount)`,
+                [allocation.id, userId, item.goalId, item.amount]
+            );
+            item.currentAmount = currentAmount;
+        }
+
+        await connection.commit();
+        transactionStarted = false;
+        return res.json({
+            success: true,
+            message: 'Savings allocation applied successfully',
+            data: {
+                remaining_savings_amount: Math.max(
+                    Number(allocation.savings_amount) -
+                        reconciliation.total,
+                    0
+                ),
+                goals: normalized.map((item) => ({
+                    id: item.goalId,
+                    current_amount: item.currentAmount,
+                    goal_contribution_amount: item.amount
+                }))
+            }
+        });
+    } catch (error) {
+        if (connection && transactionStarted) {
+            await connection.rollback();
+        }
+        console.error(error);
+        return res.status(500).json({
+            success: false,
+            message: 'Server Error'
+        });
+    } finally {
+        if (connection) connection.release();
     }
 };
 
