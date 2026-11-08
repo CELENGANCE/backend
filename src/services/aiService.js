@@ -6,7 +6,6 @@ const client = new OpenAI({
     apiKey: process.env.AI_API_KEY
 });
 
-
 async function analyzeWithAI(financialData) {
 
     const prompt = `
@@ -46,22 +45,50 @@ Return your response as JSON with this structure:
 }
 
 The three allocation percentages must be non-negative integers that add up to 100.
-Base the split on monthly income, monthly spending, and the user's goals. Savings
-will be applied to active goals by the application. Do not include currency amounts.
+Base the split on monthly income, monthly spending, and the user's goals.
+Savings will be applied to active goals by the application.
+Do not include currency amounts.
 `;
 
+    const response = await client.responses.create({
+        model: "gpt-5-mini",
+        input: prompt
+    });
 
-    const response =
-        await client.responses.create({
-            model: "gpt-5-mini",
-            input: prompt
-        });
-
-
-    return response.output_text
+    return response.output_text;
 }
 
+async function chatWithAI(userData, message) {
+
+    const prompt = `
+You are Celengance AI Assistant.
+
+You help users manage their finances responsibly.
+
+USER PROFILE:
+${JSON.stringify(userData, null, 2)}
+
+USER QUESTION:
+${message}
+
+RULES:
+- Give practical financial advice.
+- Use a friendly tone.
+- Keep responses concise.
+- Base answers on the user's profile when possible.
+- Do not recommend specific investments.
+- Do not guarantee profits.
+`;
+
+    const response = await client.responses.create({
+        model: "gpt-5-mini",
+        input: prompt
+    });
+
+    return response.output_text;
+}
 
 module.exports = {
-    analyzeWithAI
+    analyzeWithAI,
+    chatWithAI
 };

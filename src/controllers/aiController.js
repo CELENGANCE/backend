@@ -1,6 +1,6 @@
 const db = require('../config/database');
 const { analyzeFinancialSituation } = require('../services/financialService');
-const { analyzeWithAI } = require('../services/aiService');
+const { analyzeWithAI,  chatWithAI } = require('../services/aiService');
 const {
     calculateAllocation,
     parseAiResponse
@@ -434,5 +434,54 @@ exports.getFinancialAdvice = async (req, res) => {
             success: false,
             message: "Failed to generate financial advice"
         });
+    }
+};
+
+exports.chatBot = async (req, res) => {
+    try {
+
+        const userId = req.user.id;
+        const { message } = req.body;
+
+        if (!message) {
+            return res.status(400).json({
+                success: false,
+                message: "Message is required"
+            });
+        }
+
+        const [profiles] = await db.query(
+            `
+            SELECT *
+            FROM financial_profiles
+            WHERE user_id = ?
+            `,
+            [userId]
+        );
+
+        const profile =
+            profiles.length > 0
+                ? profiles[0]
+                : {};
+
+        const aiReply = await chatWithAI(
+            profile,
+            message
+        );
+
+        res.json({
+            success: true,
+            reply: aiReply
+        });
+
+    } catch (error) {
+
+        console.error(error);
+
+        res.status(500).json({
+            success: false,
+            message: "Chatbot error"
+        });
+
     }
 };
