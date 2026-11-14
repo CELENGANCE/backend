@@ -79,7 +79,20 @@ exports.login = async (req, res) => {
             });
         }
 
+        if (user.status && user.status !== 'active') {
+            return res.status(403).json({
+                success: false,
+                message: `This account is ${user.status}. Contact support for assistance.`
+            });
+        }
+
         const token = jwt.sign({ id: user.id, email: user.email }, process.env.JWT_SECRET, { expiresIn: '7d' });
+        await db.query(
+            `INSERT INTO user_activity_daily (user_id, activity_date, last_seen_at)
+             VALUES (?, CURDATE(), NOW())
+             ON DUPLICATE KEY UPDATE last_seen_at = NOW()`,
+            [user.id]
+        );
 
         res.json({
             success: true,
@@ -89,6 +102,7 @@ exports.login = async (req, res) => {
                 id: user.id,
                 name: user.name,
                 email: user.email,
+                role: user.role || 'user',
                 onboarding_completed: Boolean(user.onboarding_completed)
             }
         });
