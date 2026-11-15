@@ -12,6 +12,7 @@ const goalRoutes = require('./routes/goalRoutes');
 const userRoutes = require('./routes/userRoutes');
 const categoryRoutes = require('./routes/categoryRoutes');
 const aiRoutes = require('./routes/aiRoutes');
+const adminRoutes = require('./routes/adminRoutes');
 
 const app = express();
 
@@ -25,6 +26,7 @@ app.use('/api/budgets', authMiddleware, budgetRoutes);
 app.use('/api/goals', authMiddleware, goalRoutes);
 app.use('/api/users', authMiddleware, userRoutes);
 app.use('/api/ai', authMiddleware, aiRoutes);
+app.use('/api/admin', authMiddleware, adminRoutes);
 
 app.get('/', (req, res) => {
     res.json({ message: 'Finance API is running' });

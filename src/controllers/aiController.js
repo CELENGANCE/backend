@@ -1,20 +1,30 @@
 const db = require('../config/database');
 const { analyzeFinancialSituation } = require('../services/financialService');
 const { analyzeWithAI,  chatWithAI } = require('../services/aiService');
+const { extractAiAllocationQuality } = require('../services/aiReviewService');
 const {
     calculateAllocation,
     parseAiResponse
 } = require('../services/allocationService');
 
-async function persistMonthlyAllocation(userId, year, month, proposedAllocation) {
+async function persistMonthlyAllocation(
+    userId,
+    year,
+    month,
+    proposedAllocation,
+    aiSource,
+    aiQuality
+) {
     const connection = await db.getConnection();
     try {
         await connection.beginTransaction();
         await connection.query(
             `INSERT IGNORE INTO ai_monthly_allocations
                 (user_id, allocation_year, allocation_month, needs_percent, savings_percent,
-                 invest_percent, needs_amount, savings_amount, invest_amount, applied)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+                 invest_percent, needs_amount, savings_amount, invest_amount, applied,
+                 ai_source, raw_needs_percent, raw_savings_percent, raw_invest_percent,
+                 raw_percentages_valid, review_status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
             [
                 userId,
                 year,
@@ -24,7 +34,13 @@ async function persistMonthlyAllocation(userId, year, month, proposedAllocation)
                 proposedAllocation.invest.percentage,
                 proposedAllocation.needs.amount,
                 proposedAllocation.savings.amount,
-                proposedAllocation.invest.amount
+                proposedAllocation.invest.amount,
+                aiSource,
+                aiQuality.rawNeedsPercent,
+                aiQuality.rawSavingsPercent,
+                aiQuality.rawInvestPercent,
+                Number(aiQuality.rawPercentagesValid),
+                aiSource === 'ai' ? 'pending' : 'not_applicable'
             ]
         );
 
@@ -378,12 +394,16 @@ exports.getFinancialAdvice = async (req, res) => {
             aiError = 'AI analysis is temporarily unavailable';
         }
 
+        const aiQuality = extractAiAllocationQuality(aiInsights);
+        const aiSource = aiInsights === null ? 'fallback' : 'ai';
         const proposedAllocation = calculateAllocation(monthlyIncome, parseAiResponse(aiInsights));
         const aiAllocation = await persistMonthlyAllocation(
             userId,
             year,
             month,
-            proposedAllocation
+            proposedAllocation,
+            aiSource,
+            aiQuality
         );
 
 

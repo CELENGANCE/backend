@@ -4,8 +4,24 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(255) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     onboarding_completed TINYINT(1) NOT NULL DEFAULT 1,
+    role ENUM('user', 'admin') NOT NULL DEFAULT 'user',
+    status ENUM('active', 'suspended', 'blocked') NOT NULL DEFAULT 'active',
+    status_reason VARCHAR(255) NULL,
+    status_changed_by BIGINT UNSIGNED NULL,
+    status_changed_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    KEY idx_users_role_status (role, status),
+    FOREIGN KEY (status_changed_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_activity_daily (
+    user_id BIGINT UNSIGNED NOT NULL,
+    activity_date DATE NOT NULL,
+    last_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, activity_date),
+    KEY idx_user_activity_date (activity_date, user_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -80,10 +96,21 @@ CREATE TABLE IF NOT EXISTS ai_monthly_allocations (
     savings_amount DECIMAL(15, 2) NOT NULL,
     invest_amount DECIMAL(15, 2) NOT NULL,
     applied TINYINT(1) NOT NULL DEFAULT 0,
+    ai_source ENUM('ai', 'fallback', 'legacy') NOT NULL DEFAULT 'legacy',
+    raw_needs_percent DECIMAL(8, 2) NULL,
+    raw_savings_percent DECIMAL(8, 2) NULL,
+    raw_invest_percent DECIMAL(8, 2) NULL,
+    raw_percentages_valid TINYINT(1) NOT NULL DEFAULT 0,
+    review_status ENUM('not_applicable', 'pending', 'approved', 'flagged') NOT NULL DEFAULT 'not_applicable',
+    review_note VARCHAR(500) NULL,
+    reviewed_by BIGINT UNSIGNED NULL,
+    reviewed_at TIMESTAMP NULL DEFAULT NULL,
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY unique_user_allocation_period (user_id, allocation_year, allocation_month),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    KEY idx_ai_monthly_review_queue (ai_source, review_status, allocation_year, allocation_month),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS ai_goal_contributions (
