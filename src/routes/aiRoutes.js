@@ -3,11 +3,13 @@ const {
 	analyzeFinance,
 	analyzeWithAIController,
 	getFinancialAdvice,
-	chatBot
+	chatBot,
+	getPersonalityAnalysis
 } = require('../controllers/aiController');
 
 const router = express.Router();
 router.get('/advice', getFinancialAdvice);
+router.get('/personality', getPersonalityAnalysis);
 router.post('/analyze', analyzeWithAIController);
 router.post('/financial-analysis', analyzeFinance);
 router.post('/insights', analyzeWithAIController);

@@ -1,4 +1,5 @@
 const db = require('../config/database');
+const { analyzePersonality } = require('../services/personalityService');
 const { analyzeFinancialSituation } = require('../services/financialService');
 const { analyzeWithAI,  chatWithAI } = require('../services/aiService');
 const { extractAiAllocationQuality } = require('../services/aiReviewService');
@@ -503,5 +504,48 @@ exports.chatBot = async (req, res) => {
             message: "Chatbot error"
         });
 
+    }
+};
+exports.getPersonalityAnalysis = async (req, res) => {
+    try {
+        const userId = req.user.id;
+
+        const [profiles] = await db.query(
+            `SELECT * FROM financial_profiles WHERE user_id = ?`,
+            [userId]
+        );
+
+        if (profiles.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Financial profile not found"
+            });
+        }
+
+        const profile = profiles[0];
+
+        const [goals] = await db.query(
+            `SELECT * FROM savings_goals WHERE user_id = ?`,
+            [userId]
+        );
+
+        const result = analyzePersonality(
+            profile.income,
+            profile.daily_expense,
+            goals.length
+        );
+
+        res.status(200).json({
+            success: true,
+            data: result
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        res.status(500).json({
+            success: false,
+            message: "Personality analysis failed"
+        });
     }
 };
