@@ -1,6 +1,9 @@
 const db = require('../config/database');
 const { analyzeFinancialSituation } = require('../services/financialService');
-const { analyzeWithAI } = require('../services/aiService');
+const {
+    analyzeWithAI,
+    extractReceiptTransaction: extractReceiptWithAI
+} = require('../services/aiService');
 const { extractAiAllocationQuality } = require('../services/aiReviewService');
 const {
     calculateAllocation,
@@ -134,6 +137,52 @@ exports.analyzeWithAIController = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: 'Failed to analyze financial data with AI'
+        });
+    }
+};
+
+exports.extractReceiptTransaction = async (req, res) => {
+    const receiptText = req.body?.text;
+    if (
+        typeof receiptText !== 'string' ||
+        receiptText.trim().length < 5 ||
+        receiptText.length > 12000
+    ) {
+        return res.status(400).json({
+            success: false,
+            message: 'Receipt text must be between 5 and 12000 characters'
+        });
+    }
+
+    let categories;
+    try {
+        const [categoryRows] = await db.query(
+            "SELECT name FROM categories WHERE type = 'expense' ORDER BY name"
+        );
+        categories = categoryRows.map((row) => row.name);
+    } catch (error) {
+        console.error('Receipt category lookup error:', error.message);
+        return res.status(500).json({
+            success: false,
+            message: 'Could not load expense categories'
+        });
+    }
+
+    if (categories.length === 0) {
+        return res.status(503).json({
+            success: false,
+            message: 'No expense categories are available'
+        });
+    }
+
+    try {
+        const data = await extractReceiptWithAI(receiptText.trim(), categories);
+        return res.status(200).json({ success: true, data });
+    } catch (error) {
+        console.error('Receipt extraction error:', error.message);
+        return res.status(502).json({
+            success: false,
+            message: 'Could not extract transaction details from this receipt'
         });
     }
 };

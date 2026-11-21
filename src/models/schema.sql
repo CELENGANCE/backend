@@ -84,6 +84,19 @@ CREATE TABLE IF NOT EXISTS financial_profiles (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS notifications (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    title VARCHAR(150) NOT NULL,
+    body VARCHAR(500) NOT NULL,
+    source ENUM('announcement', 'system') NOT NULL,
+    target VARCHAR(50) NOT NULL DEFAULT 'all_users',
+    created_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+    KEY idx_notifications_created (created_at),
+    KEY idx_notifications_source (source)
+);
+
 CREATE TABLE IF NOT EXISTS ai_monthly_allocations (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     user_id BIGINT UNSIGNED NOT NULL,
