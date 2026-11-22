@@ -3,6 +3,7 @@ const {
     exceedsSavingsAllocation,
     reconcileGoalContributions
 } = require('../services/allocationService');
+const { createUserNotification } = require('../services/notificationService');
 
 //create savings goal
 exports.createGoal = async (req, res) => {
@@ -221,6 +222,15 @@ exports.addAmountToGoal = async (req, res) => {
         await connection.commit();
         transactionStarted = false;
 
+        if (newAmount >= Number(goal.target_amount)) {
+            await createUserNotification(userId, {
+                title: 'Target tabungan tercapai',
+                body: `Selamat! Target tabungan ${goal.name} sebesar Rp${Number(goal.target_amount).toLocaleString('id-ID')} telah tercapai.`,
+                category: 'Target Tabungan',
+                action: 'savings_goals'
+            });
+        }
+
         res.json({
             success: true,
             message: 'Money added to savings goal successfully',
@@ -345,7 +355,7 @@ exports.allocateSavingsToGoals = async (req, res) => {
         }
 
         const [goals] = await connection.query(
-            `SELECT id, target_amount, current_amount
+            `SELECT id, name, target_amount, current_amount
              FROM savings_goals
              WHERE user_id = ? AND id IN (?)
              ORDER BY id ASC
@@ -408,6 +418,17 @@ exports.allocateSavingsToGoals = async (req, res) => {
 
         await connection.commit();
         transactionStarted = false;
+        for (const item of normalized) {
+            const goal = goalsById.get(item.goalId);
+            if (item.currentAmount >= Number(goal.target_amount)) {
+                await createUserNotification(userId, {
+                    title: 'Target tabungan tercapai',
+                    body: `Selamat! Target tabungan ${goal.name} sebesar Rp${Number(goal.target_amount).toLocaleString('id-ID')} telah tercapai.`,
+                    category: 'Target Tabungan',
+                    action: 'savings_goals'
+                });
+            }
+        }
         return res.json({
             success: true,
             message: 'Savings allocation applied successfully',
@@ -449,6 +470,32 @@ exports.updateGoal = async (req, res) => {
             target_amount,
             deadline
         } = req.body;
+        const goalName = typeof name === 'string' ? name.trim() : '';
+        const targetAmount = Number(target_amount);
+
+        if (!goalName || !Number.isFinite(targetAmount) || targetAmount <= 0 || !deadline) {
+            return res.status(400).json({
+                success: false,
+                message: 'Name, positive target amount, and deadline are required'
+            });
+        }
+
+        const [goalRows] = await db.query(
+            'SELECT current_amount FROM savings_goals WHERE id = ? AND user_id = ?',
+            [goalId, userId]
+        );
+        if (goalRows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Savings goal not found'
+            });
+        }
+        if (targetAmount < Number(goalRows[0].current_amount)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Target amount cannot be lower than the saved amount'
+            });
+        }
 
         const [result] = await db.query(
             `UPDATE savings_goals
@@ -459,8 +506,8 @@ exports.updateGoal = async (req, res) => {
              WHERE id = ?
              AND user_id = ?`,
             [
-                name,
-                target_amount,
+                goalName,
+                targetAmount,
                 deadline,
                 goalId,
                 userId
@@ -489,6 +536,151 @@ exports.updateGoal = async (req, res) => {
     }
 };
 
+
+// TRANSFER GOAL BALANCE
+exports.transferGoalAmount = async (req, res) => {
+    let connection;
+    try {
+        const userId = req.user.id;
+        const sourceGoalId = Number(req.params.id);
+        const targetGoalId = Number(req.body.target_goal_id);
+        const amount = Number(req.body.amount);
+
+        if (!Number.isInteger(sourceGoalId) || sourceGoalId <= 0 ||
+            !Number.isInteger(targetGoalId) || targetGoalId <= 0 ||
+            !Number.isSafeInteger(amount) || amount <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'Source goal, target goal, and a positive amount are required'
+            });
+        }
+        if (sourceGoalId === targetGoalId) {
+            return res.status(400).json({
+                success: false,
+                message: 'Source and target goals must be different'
+            });
+        }
+
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+
+        const [goals] = await connection.query(
+            `SELECT id, name, target_amount, current_amount
+             FROM savings_goals
+             WHERE user_id = ? AND id IN (?, ?)
+             FOR UPDATE`,
+            [userId, sourceGoalId, targetGoalId]
+        );
+        if (goals.length !== 2) {
+            await connection.rollback();
+            return res.status(404).json({
+                success: false,
+                message: 'Source or target savings goal not found'
+            });
+        }
+
+        const source = goals.find((goal) => Number(goal.id) === sourceGoalId);
+        const target = goals.find((goal) => Number(goal.id) === targetGoalId);
+        const sourceBalance = Number(source.current_amount);
+        const targetRemaining = Number(target.target_amount) - Number(target.current_amount);
+
+        if (amount > sourceBalance) {
+            await connection.rollback();
+            return res.status(400).json({
+                success: false,
+                message: 'Nominal melebihi saldo goal sumber'
+            });
+        }
+        if (amount > targetRemaining) {
+            await connection.rollback();
+            return res.status(400).json({
+                success: false,
+                message: 'Nominal melebihi sisa target goal tujuan'
+            });
+        }
+
+        const sourceCurrent = sourceBalance - amount;
+        const targetCurrent = Number(target.current_amount) + amount;
+        await connection.query(
+            'UPDATE savings_goals SET current_amount = ?, updated_at = NOW() WHERE id = ? AND user_id = ?',
+            [sourceCurrent, sourceGoalId, userId]
+        );
+        await connection.query(
+            'UPDATE savings_goals SET current_amount = ?, updated_at = NOW() WHERE id = ? AND user_id = ?',
+            [targetCurrent, targetGoalId, userId]
+        );
+
+        const [allocationRows] = await connection.query(
+            `SELECT id
+             FROM ai_monthly_allocations
+             WHERE user_id = ? AND allocation_year = YEAR(CURDATE()) AND allocation_month = MONTH(CURDATE())
+             LIMIT 1`,
+            [userId]
+        );
+        if (allocationRows.length > 0) {
+            const allocationId = allocationRows[0].id;
+            const [sourceContributions] = await connection.query(
+                'SELECT amount FROM ai_goal_contributions WHERE allocation_id = ? AND user_id = ? AND goal_id = ?',
+                [allocationId, userId, sourceGoalId]
+            );
+            const sourceContribution = sourceContributions.length
+                ? Number(sourceContributions[0].amount)
+                : 0;
+            const [targetContributions] = await connection.query(
+                'SELECT amount FROM ai_goal_contributions WHERE allocation_id = ? AND user_id = ? AND goal_id = ?',
+                [allocationId, userId, targetGoalId]
+            );
+            const targetContribution = targetContributions.length
+                ? Number(targetContributions[0].amount)
+                : 0;
+            await connection.query(
+                `INSERT INTO ai_goal_contributions (allocation_id, user_id, goal_id, amount)
+                 VALUES (?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE amount = VALUES(amount)`,
+                [allocationId, userId, sourceGoalId, Math.max(sourceContribution - amount, 0)]
+            );
+            await connection.query(
+                `INSERT INTO ai_goal_contributions (allocation_id, user_id, goal_id, amount)
+                 VALUES (?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE amount = VALUES(amount)`,
+                [allocationId, userId, targetGoalId, targetContribution + amount]
+            );
+        }
+
+        await connection.commit();
+
+        if (targetCurrent >= Number(target.target_amount)) {
+            await createUserNotification(userId, {
+                title: 'Target tabungan tercapai',
+                body: `Selamat! Target tabungan ${target.name} sebesar Rp${Number(target.target_amount).toLocaleString('id-ID')} telah tercapai.`,
+                category: 'Target Tabungan',
+                action: 'savings_goals'
+            });
+        }
+
+        res.json({
+            success: true,
+            message: 'Goal balance transferred successfully',
+            data: {
+                source_goal: { id: sourceGoalId, current_amount: sourceCurrent },
+                target_goal: { id: targetGoalId, current_amount: targetCurrent }
+            }
+        });
+    } catch (error) {
+        if (connection) {
+            try {
+                await connection.rollback();
+            } catch (_) {}
+        }
+        console.error(error);
+        res.status(500).json({
+            success: false,
+            message: 'Server Error'
+        });
+    } finally {
+        if (connection) connection.release();
+    }
+};
 
 // DELETE GOAL
 exports.deleteGoal = async (req, res) => {

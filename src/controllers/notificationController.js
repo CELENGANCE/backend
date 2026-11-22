@@ -1,32 +1,17 @@
 const db = require('../config/database');
-
-async function ensureNotificationsTable() {
-    await db.query(
-        `CREATE TABLE IF NOT EXISTS notifications (
-            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-            title VARCHAR(150) NOT NULL,
-            body VARCHAR(500) NOT NULL,
-            source ENUM('announcement', 'system') NOT NULL,
-            target VARCHAR(50) NOT NULL DEFAULT 'all_users',
-            created_by BIGINT UNSIGNED NULL,
-            created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
-            KEY idx_notifications_created (created_at),
-            KEY idx_notifications_source (source)
-        )`
-    );
-}
+const { ensureNotificationsTable } = require('../services/notificationService');
 
 exports.listNotifications = async (req, res) => {
     try {
         await ensureNotificationsTable();
         const [notifications] = await db.query(
-            `SELECT id, title, body, source, target, created_at
+            `SELECT id, title, body, source, target, category, action, created_at
              FROM notifications
-             WHERE source = 'announcement'
-                OR target = 'all_users'
+             WHERE target = 'all_users'
+                OR target = ?
              ORDER BY created_at DESC
-             LIMIT 100`
+             LIMIT 100`,
+            [`user:${req.user.id}`]
         );
         res.json({ success: true, data: notifications });
     } catch (error) {
@@ -79,7 +64,7 @@ exports.listAdminNotifications = async (req, res) => {
     try {
         await ensureNotificationsTable();
         const [notifications] = await db.query(
-            `SELECT id, title, body, source, target, created_at
+            `SELECT id, title, body, source, target, category, action, created_at
              FROM notifications
              ORDER BY created_at DESC
              LIMIT 100`

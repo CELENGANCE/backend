@@ -1,4 +1,5 @@
 const db = require('../config/database');
+const { createUserNotification } = require('../services/notificationService');
 
 //create transaction
 exports.createTransaction = async (req, res) => {
@@ -32,6 +33,13 @@ exports.createTransaction = async (req, res) => {
 
         const [results] = await db.query('INSERT INTO transactions (user_id, category_id, type, amount, description, transaction_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())',
             [userId, category_id, type, amount, description || null, transaction_date || new Date()]);
+
+        await createUserNotification(userId, {
+            title: type === 'income' ? 'Pemasukan berhasil dicatat' : 'Pengeluaran berhasil dicatat',
+            body: `${type === 'income' ? 'Pemasukan' : 'Pengeluaran'} sebesar Rp${Number(amount).toLocaleString('id-ID')} untuk kategori ${category[0].name} berhasil dicatat.`,
+            category: 'Transaksi',
+            action: 'transactions'
+        });
 
         res.status(201).json({
             success: true,

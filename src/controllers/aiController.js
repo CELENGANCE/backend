@@ -9,6 +9,7 @@ const {
     calculateAllocation,
     parseAiResponse
 } = require('../services/allocationService');
+const { createUserNotification } = require('../services/notificationService');
 
 async function persistMonthlyAllocation(
     userId,
@@ -126,6 +127,13 @@ exports.analyzeWithAIController = async (req, res) => {
         }
 
         const result = await analyzeWithAI(financialData);
+
+        await createUserNotification(req.user.id, {
+            title: 'Analisis keuangan tersedia',
+            body: 'AI telah menyelesaikan analisis kondisi keuangan Anda.',
+            category: 'AI Consultant',
+            action: 'ai_consultant'
+        });
 
         return res.status(200).json({
             success: true,
