@@ -1,7 +1,7 @@
 const db = require('../config/database');
 const { analyzePersonality } = require('../services/personalityService');
 const { analyzeFinancialSituation } = require('../services/financialService');
-const { analyzeWithAI,  chatWithAI } = require('../services/aiService');
+const { analyzeWithAI, chatWithAI, extractTransactionFromReceipt } = require('../services/aiService');
 const { extractAiAllocationQuality } = require('../services/aiReviewService');
 const {
     calculateAllocation,
@@ -485,8 +485,47 @@ exports.chatBot = async (req, res) => {
                 ? profiles[0]
                 : {};
 
+        const [goals] = await db.query(
+            `SELECT name, target_amount, current_amount, deadline
+             FROM savings_goals
+             WHERE user_id = ?
+             ORDER BY deadline ASC`,
+            [userId]
+        );
+
+        const [transactions] = await db.query(
+            `SELECT t.type, t.amount, t.description, t.transaction_date,
+                    c.name AS category
+             FROM transactions t
+             JOIN categories c ON c.id = t.category_id
+             WHERE t.user_id = ?
+             ORDER BY t.transaction_date DESC
+             LIMIT 100`,
+            [userId]
+        );
+
+        const [summaryRows] = await db.query(
+            `SELECT type, COALESCE(SUM(amount), 0) AS total
+             FROM transactions
+             WHERE user_id = ?
+             GROUP BY type`,
+            [userId]
+        );
+
+        const income = Number(summaryRows.find((row) => row.type === 'income')?.total || 0);
+        const expenses = Number(summaryRows.find((row) => row.type === 'expense')?.total || 0);
+
         const aiReply = await chatWithAI(
-            profile,
+            {
+                profile,
+                financial_summary: {
+                    income,
+                    expenses,
+                    balance: income - expenses
+                },
+                recent_transactions: transactions,
+                savings_goals: goals
+            },
             message
         );
 
@@ -504,6 +543,56 @@ exports.chatBot = async (req, res) => {
             message: "Chatbot error"
         });
 
+    }
+};
+exports.extractReceipt = async (req, res) => {
+    try {
+        const { image_base64, mime_type } = req.body;
+
+        if (!image_base64) {
+            return res.status(400).json({
+                success: false,
+                message: 'Receipt image is required'
+            });
+        }
+
+        const rawResult = await extractTransactionFromReceipt(
+            image_base64,
+            mime_type || 'image/jpeg'
+        );
+
+        let transaction;
+        try {
+            transaction = JSON.parse(
+                rawResult
+                    .trim()
+                    .replace(/^```json\s*/i, '')
+                    .replace(/```$/i, '')
+            );
+        } catch (error) {
+            return res.status(502).json({
+                success: false,
+                message: 'AI could not parse the receipt'
+            });
+        }
+
+        transaction.amount = Math.max(
+            0,
+            Math.round(Number(transaction.amount) || 0)
+        );
+        transaction.suggested_type =
+            transaction.suggested_type === 'income' ? 'income' : 'expense';
+
+        return res.json({
+            success: true,
+            data: transaction
+        });
+    } catch (error) {
+        console.error('Receipt extraction error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to read receipt'
+        });
     }
 };
 exports.getPersonalityAnalysis = async (req, res) => {

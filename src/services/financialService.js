@@ -82,6 +82,47 @@ const analyzeFinancialSituation = (data) => {
         financial_status: financialStatus
     };
 };
+const calculateFinancialHealthScore = (analysis) => {
+    let score = 100;
+
+    switch (analysis.financial_status) {
+        case 'critical':
+            score = 30;
+            break;
+
+        case 'needs_adjustment':
+            score = 60;
+            break;
+
+        case 'watch':
+            score = 75;
+            break;
+
+        case 'healthy':
+            score = 90;
+            break;
+
+        default:
+            score = 50;
+    }
+
+    let category = '';
+
+    if (score >= 90) {
+        category = 'Excellent';
+    } else if (score >= 70) {
+        category = 'Good';
+    } else if (score >= 50) {
+        category = 'Fair';
+    } else {
+        category = 'At Risk';
+    }
+
+    return {
+        score,
+        category
+    };
+};
 
 const getSummary = async (userId) => {
     const [rows] = await db.query(
@@ -94,4 +135,9 @@ const getSummary = async (userId) => {
     return { income, expense, balance: income - expense };
 };
 
-module.exports = { getSummary, calculateGoal, analyzeFinancialSituation };
+module.exports = {
+    getSummary,
+    calculateGoal,
+    analyzeFinancialSituation,
+    calculateFinancialHealthScore
+};

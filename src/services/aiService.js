@@ -88,7 +88,58 @@ RULES:
     return response.output_text;
 }
 
+async function extractTransactionFromReceipt(imageBase64, mimeType = 'image/jpeg') {
+    if (!process.env.AI_API_KEY) {
+        throw new Error('AI API key is not configured');
+    }
+
+    if (!imageBase64) {
+        throw new Error('Receipt image is required');
+    }
+
+    const prompt = `
+You are extracting a transaction from a receipt image.
+
+Return only valid JSON with this exact structure:
+{
+  "name": "merchant or short transaction name",
+  "amount": 0,
+  "category": "Food",
+  "suggested_type": "expense",
+  "date": "YYYY-MM-DD",
+  "confidence": 0.0
+}
+
+Rules:
+- amount must be a positive integer number with no currency symbols.
+- suggested_type must be either "expense" or "income".
+- choose the closest category: Food, Transportation, Entertainment, Shopping, Bills, Salary, or Other.
+- if a value cannot be found, use an empty string, 0, and confidence 0.
+- dates must use YYYY-MM-DD.
+- receipts are usually expenses.
+`;
+
+    const response = await client.responses.create({
+        model: "gpt-5-mini",
+        input: [
+            {
+                role: "user",
+                content: [
+                    { type: "input_text", text: prompt },
+                    {
+                        type: "input_image",
+                        image_url: `data:${mimeType};base64,${imageBase64}`
+                    }
+                ]
+            }
+        ]
+    });
+
+    return response.output_text;
+}
+
 module.exports = {
     analyzeWithAI,
-    chatWithAI
+    chatWithAI,
+    extractTransactionFromReceipt
 };
