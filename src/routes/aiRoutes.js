@@ -6,13 +6,13 @@ const {
 	chatBot,
 	extractReceipt,
 	getPersonalityAnalysis,
-	getFinancialHealth
+	//getFinancialHealth
 } = require('../controllers/aiController');
 
 const router = express.Router();
 router.get('/advice', getFinancialAdvice);
 router.get('/personality', getPersonalityAnalysis);
-router.get('/financial-health', getFinancialHealth);
+//router.get('/financial-health', getFinancialHealth);
 router.post('/analyze', analyzeWithAIController);
 router.post('/financial-analysis', analyzeFinance);
 router.post('/insights', analyzeWithAIController);
