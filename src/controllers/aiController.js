@@ -1,7 +1,10 @@
 const db = require('../config/database');
+const { analyzePersonality } = require('../services/personalityService');
 const { analyzeFinancialSituation } = require('../services/financialService');
 const {
     analyzeWithAI,
+    chatWithAI,
+    extractTransactionFromReceipt,
     extractReceiptTransaction: extractReceiptWithAI
 } = require('../services/aiService');
 const { extractAiAllocationQuality } = require('../services/aiReviewService');
@@ -110,45 +113,6 @@ async function persistMonthlyAllocation(
     }
 }
 
-exports.analyzeWithAIController = async (req, res) => {
-    try {
-        const financialData = req.body;
-
-        if (
-            !financialData ||
-            typeof financialData !== 'object' ||
-            Array.isArray(financialData) ||
-            Object.keys(financialData).length === 0
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: 'Financial data is required'
-            });
-        }
-
-        const result = await analyzeWithAI(financialData);
-
-        await createUserNotification(req.user.id, {
-            title: 'Analisis keuangan tersedia',
-            body: 'AI telah menyelesaikan analisis kondisi keuangan Anda.',
-            category: 'AI Consultant',
-            action: 'ai_consultant'
-        });
-
-        return res.status(200).json({
-            success: true,
-            data: result
-        });
-    } catch (error) {
-        console.error('AI analysis error:', error);
-
-        return res.status(500).json({
-            success: false,
-            message: 'Failed to analyze financial data with AI'
-        });
-    }
-};
-
 exports.extractReceiptTransaction = async (req, res) => {
     const receiptText = req.body?.text;
     if (
@@ -241,7 +205,13 @@ exports.getFinancialAdvice = async (req, res) => {
             'SELECT YEAR(CURDATE()) AS year, MONTH(CURDATE()) AS month'
         );
         const { year, month } = periodRows[0];
-        const [summary] = await db.query('SELECT type, COALESCE(SUM(amount), 0) as total FROM transactions WHERE user_id = ? GROUP BY type', [userId]);
+        const [summary] = await db.query(
+            `SELECT type, COALESCE(SUM(amount), 0) AS total
+             FROM transactions
+             WHERE user_id = ? AND YEAR(transaction_date) = ? AND MONTH(transaction_date) = ?
+             GROUP BY type`,
+            [userId, year, month]
+        );
         
         let income = 0;
         let expense = 0;
@@ -256,29 +226,30 @@ exports.getFinancialAdvice = async (req, res) => {
             }
         });
 
-        const balance = income - expense;
-
         const [profiles] = await db.query(
-            'SELECT income FROM financial_profiles WHERE user_id = ?',
+            `SELECT income, daily_expense, biggest_expense, consumption_habit
+             FROM financial_profiles WHERE user_id = ?`,
             [userId]
         );
-        const [monthlyTransactions] = await db.query(
-            `SELECT type, COALESCE(SUM(amount), 0) AS total
-             FROM transactions
-             WHERE user_id = ? AND YEAR(transaction_date) = ? AND MONTH(transaction_date) = ?
-             GROUP BY type`,
-            [userId, year, month]
-        );
-        const monthlyIncomeFromTransactions = Number(
-            monthlyTransactions.find((item) => item.type === 'income')?.total || 0
-        );
-        const monthlyIncome = Number(profiles[0]?.income) || monthlyIncomeFromTransactions;
-        const monthlyExpense = Number(
-            monthlyTransactions.find((item) => item.type === 'expense')?.total || 0
-        );
+        const profile = profiles[0] || {};
+        const monthlyIncomeFromTransactions = income;
+        const monthlyIncome = Number(profile.income) || monthlyIncomeFromTransactions;
+        const monthlyExpense = expense;
+        if (monthlyIncome > 0) income = monthlyIncome;
+        expense = monthlyExpense;
+        const balance = income - expense;
 
         // expense by category
-        const [categories] = await db.query('SELECT c.name AS category, SUM(t.amount) AS total FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.user_id = ? AND t.type = "expense" GROUP BY c.id, c.name ORDER BY total DESC', [userId]);
+        const [categories] = await db.query(
+            `SELECT c.name AS category, SUM(t.amount) AS total
+             FROM transactions t
+             JOIN categories c ON t.category_id = c.id
+             WHERE t.user_id = ? AND t.type = 'expense'
+               AND YEAR(t.transaction_date) = ? AND MONTH(t.transaction_date) = ?
+             GROUP BY c.id, c.name
+             ORDER BY total DESC`,
+            [userId, year, month]
+        );
 
         // Budget
         const [budget] = await db.query('SELECT b.amount AS budget_amount, c.name AS category FROM budgets b JOIN categories c ON b.category_id = c.id WHERE b.user_id = ? AND b.month = ? AND b.year = ?', [userId, month, year]);
@@ -287,8 +258,8 @@ exports.getFinancialAdvice = async (req, res) => {
         const [goals] = await db.query('SELECT id, name, target_amount, current_amount, deadline FROM savings_goals WHERE user_id = ? ORDER BY deadline ASC', [userId]);
 
         const financialAnalysis = analyzeFinancialSituation({
-            income,
-            expenses: expense,
+            income: monthlyIncome,
+            expenses: monthlyExpense,
             current_savings: goals.reduce(
                 (total, goal) => total + Number(goal.current_amount || 0),
                 0
@@ -432,7 +403,18 @@ exports.getFinancialAdvice = async (req, res) => {
         let aiError = null;
         try {
             aiInsights = await analyzeWithAI({
-                financial_summary: { income, expense, balance },
+                financial_summary: {
+                    period: `${year}-${String(month).padStart(2, '0')}`,
+                    income: monthlyIncome,
+                    expense: monthlyExpense,
+                    balance: monthlyIncome - monthlyExpense
+                },
+                financial_profile: {
+                    monthly_income: monthlyIncome,
+                    reported_daily_expense: Number(profile.daily_expense || 0),
+                    biggest_expense: profile.biggest_expense || null,
+                    consumption_habit: profile.consumption_habit || null
+                },
                 monthly_budget_context: {
                     income: monthlyIncome,
                     expense: monthlyExpense,
@@ -510,6 +492,187 @@ exports.getFinancialAdvice = async (req, res) => {
         res.status(500).json({
             success: false,
             message: "Failed to generate financial advice"
+        });
+    }
+};
+
+exports.chatBot = async (req, res) => {
+    try {
+
+        const userId = req.user.id;
+        const { message } = req.body;
+
+        if (!message) {
+            return res.status(400).json({
+                success: false,
+                message: "Message is required"
+            });
+        }
+
+        const [profiles] = await db.query(
+            `
+            SELECT *
+            FROM financial_profiles
+            WHERE user_id = ?
+            `,
+            [userId]
+        );
+
+        const profile =
+            profiles.length > 0
+                ? profiles[0]
+                : {};
+
+        const [goals] = await db.query(
+            `SELECT name, target_amount, current_amount, deadline
+             FROM savings_goals
+             WHERE user_id = ?
+             ORDER BY deadline ASC`,
+            [userId]
+        );
+
+        const [transactions] = await db.query(
+            `SELECT t.type, t.amount, t.description, t.transaction_date,
+                    c.name AS category
+             FROM transactions t
+             JOIN categories c ON c.id = t.category_id
+             WHERE t.user_id = ?
+             ORDER BY t.transaction_date DESC
+             LIMIT 100`,
+            [userId]
+        );
+
+        const [summaryRows] = await db.query(
+            `SELECT type, COALESCE(SUM(amount), 0) AS total
+             FROM transactions
+             WHERE user_id = ?
+             GROUP BY type`,
+            [userId]
+        );
+
+        const income = Number(summaryRows.find((row) => row.type === 'income')?.total || 0);
+        const expenses = Number(summaryRows.find((row) => row.type === 'expense')?.total || 0);
+
+        const aiReply = await chatWithAI(
+            {
+                profile,
+                financial_summary: {
+                    income,
+                    expenses,
+                    balance: income - expenses
+                },
+                recent_transactions: transactions,
+                savings_goals: goals
+            },
+            message
+        );
+
+        res.json({
+            success: true,
+            reply: aiReply
+        });
+
+    } catch (error) {
+
+        console.error(error);
+
+        res.status(500).json({
+            success: false,
+            message: "Chatbot error"
+        });
+
+    }
+};
+exports.extractReceipt = async (req, res) => {
+    try {
+        const { image_base64, mime_type } = req.body;
+
+        if (!image_base64) {
+            return res.status(400).json({
+                success: false,
+                message: 'Receipt image is required'
+            });
+        }
+
+        const rawResult = await extractTransactionFromReceipt(
+            image_base64,
+            mime_type || 'image/jpeg'
+        );
+
+        let transaction;
+        try {
+            transaction = JSON.parse(
+                rawResult
+                    .trim()
+                    .replace(/^```json\s*/i, '')
+                    .replace(/```$/i, '')
+            );
+        } catch (error) {
+            return res.status(502).json({
+                success: false,
+                message: 'AI could not parse the receipt'
+            });
+        }
+
+        transaction.amount = Math.max(
+            0,
+            Math.round(Number(transaction.amount) || 0)
+        );
+        transaction.suggested_type =
+            transaction.suggested_type === 'income' ? 'income' : 'expense';
+
+        return res.json({
+            success: true,
+            data: transaction
+        });
+    } catch (error) {
+        console.error('Receipt extraction error:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to read receipt'
+        });
+    }
+};
+exports.getPersonalityAnalysis = async (req, res) => {
+    try {
+        const userId = req.user.id;
+
+        const [profiles] = await db.query(
+            `SELECT * FROM financial_profiles WHERE user_id = ?`,
+            [userId]
+        );
+
+        if (profiles.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Financial profile not found"
+            });
+        }
+
+        const profile = profiles[0];
+
+        const [goals] = await db.query(
+            `SELECT * FROM savings_goals WHERE user_id = ?`,
+            [userId]
+        );
+
+        const result = analyzePersonality(
+            profile.income,
+            profile.daily_expense,
+            goals.length
+        );
+
+        res.status(200).json({
+            success: true,
+            data: result
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        res.status(500).json({
+            success: false,
+            message: "Personality analysis failed"
         });
     }
 };
