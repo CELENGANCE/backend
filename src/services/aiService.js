@@ -1,10 +1,39 @@
 // services/aiService.js
-
 const OpenAI = require("openai");
 
 const client = new OpenAI({
     apiKey: process.env.AI_API_KEY
 });
+
+const AI_MODEL = "gpt-5-mini";
+const MAX_TOTAL_TOKENS = 8192;
+const MAX_OUTPUT_TOKENS = {
+    analysis: { max: 800, min: 256 },
+    chat: { max: 600, min: 128 },
+    receipt: { max: 300, min: 128 }
+};
+
+async function createResponseWithinTokenBudget(input, outputLimit) {
+    const tokenCount = await client.responses.inputTokens.count({
+        model: AI_MODEL,
+        input
+    });
+    const availableOutputTokens = MAX_TOTAL_TOKENS - tokenCount.input_tokens;
+
+    if (availableOutputTokens < outputLimit.min) {
+        const error = new Error(
+            `AI request exceeds the ${MAX_TOTAL_TOKENS}-token total limit`
+        );
+        error.code = 'AI_TOKEN_BUDGET_EXCEEDED';
+        throw error;
+    }
+
+    return client.responses.create({
+        model: AI_MODEL,
+        input,
+        max_output_tokens: Math.min(outputLimit.max, availableOutputTokens)
+    });
+}
 
 async function analyzeWithAI(financialData) {
 
@@ -50,10 +79,10 @@ Savings will be applied to active goals by the application.
 Do not include currency amounts.
 `;
 
-    const response = await client.responses.create({
-        model: "gpt-5-mini",
-        input: prompt
-    });
+    const response = await createResponseWithinTokenBudget(
+        prompt,
+        MAX_OUTPUT_TOKENS.analysis
+    );
 
     return response.output_text;
 }
@@ -80,10 +109,10 @@ RULES:
 - Do not guarantee profits.
 `;
 
-    const response = await client.responses.create({
-        model: "gpt-5-mini",
-        input: prompt
-    });
+    const response = await createResponseWithinTokenBudget(
+        prompt,
+        MAX_OUTPUT_TOKENS.chat
+    );
 
     return response.output_text;
 }
@@ -119,21 +148,22 @@ Rules:
 - receipts are usually expenses.
 `;
 
-    const response = await client.responses.create({
-        model: "gpt-5-mini",
-        input: [
-            {
-                role: "user",
-                content: [
-                    { type: "input_text", text: prompt },
-                    {
-                        type: "input_image",
-                        image_url: `data:${mimeType};base64,${imageBase64}`
-                    }
-                ]
-            }
-        ]
-    });
+    const input = [
+        {
+            role: "user",
+            content: [
+                { type: "input_text", text: prompt },
+                {
+                    type: "input_image",
+                    image_url: `data:${mimeType};base64,${imageBase64}`
+                }
+            ]
+        }
+    ];
+    const response = await createResponseWithinTokenBudget(
+        input,
+        MAX_OUTPUT_TOKENS.receipt
+    );
 
     return response.output_text;
 }

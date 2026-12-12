@@ -11,6 +11,10 @@ const {
     parseAiResponse
 } = require('../services/allocationService');
 
+function isAiTokenBudgetError(error) {
+    return error && error.code === 'AI_TOKEN_BUDGET_EXCEEDED';
+}
+
 async function persistMonthlyAllocation(
     userId,
     year,
@@ -134,10 +138,13 @@ exports.analyzeWithAIController = async (req, res) => {
         });
     } catch (error) {
         console.error('AI analysis error:', error);
+        const tokenBudgetExceeded = isAiTokenBudgetError(error);
 
-        return res.status(500).json({
+        return res.status(tokenBudgetExceeded ? 413 : 500).json({
             success: false,
-            message: 'Failed to analyze financial data with AI'
+            message: tokenBudgetExceeded
+                ? error.message
+                : 'Failed to analyze financial data with AI'
         });
     }
 };
@@ -395,7 +402,9 @@ exports.getFinancialAdvice = async (req, res) => {
             });
         } catch (error) {
             console.error('AI insight generation failed:', error);
-            aiError = 'AI analysis is temporarily unavailable';
+            aiError = isAiTokenBudgetError(error)
+                ? error.message
+                : 'AI analysis is temporarily unavailable';
         }
 
         const aiQuality = extractAiAllocationQuality(aiInsights);
@@ -540,17 +549,22 @@ exports.chatBot = async (req, res) => {
     } catch (error) {
 
         console.error(error);
+        const tokenBudgetExceeded = isAiTokenBudgetError(error);
 
-        res.status(500).json({
+        res.status(tokenBudgetExceeded ? 413 : 500).json({
             success: false,
-            message: "Chatbot error"
+            message: tokenBudgetExceeded ? error.message : "Chatbot error"
         });
 
     }
 };
 exports.extractReceipt = async (req, res) => {
     try {
+                console.log("=== OCR START ===");
+
         const { image_base64, mime_type } = req.body;
+        console.log("Image exists:", !!image_base64);
+
 
         if (!image_base64) {
             return res.status(400).json({
@@ -563,6 +577,8 @@ exports.extractReceipt = async (req, res) => {
             image_base64,
             mime_type || 'image/jpeg'
         );
+        console.log("OCR RESULT:");
+        console.log(rawResult);
 
         let transaction;
         try {
@@ -573,6 +589,8 @@ exports.extractReceipt = async (req, res) => {
                     .replace(/```$/i, '')
             );
         } catch (error) {
+                console.error("OCR ERROR:");
+                console.error(error);
             return res.status(502).json({
                 success: false,
                 message: 'AI could not parse the receipt'
@@ -592,9 +610,12 @@ exports.extractReceipt = async (req, res) => {
         });
     } catch (error) {
         console.error('Receipt extraction error:', error);
-        return res.status(500).json({
+        const tokenBudgetExceeded = isAiTokenBudgetError(error);
+        return res.status(tokenBudgetExceeded ? 413 : 500).json({
             success: false,
-            message: 'Failed to read receipt'
+            message: tokenBudgetExceeded
+                ? error.message
+                : 'Failed to read receipt'
         });
     }
 };
