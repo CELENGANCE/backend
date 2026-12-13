@@ -4,6 +4,7 @@ const {
     reconcileGoalContributions
 } = require('../services/allocationService');
 const { createUserNotification } = require('../services/notificationService');
+const { recordMovement } = require('../services/savingsService');
 
 //create savings goal
 exports.createGoal = async (req, res) => {
@@ -215,6 +216,7 @@ exports.addAmountToGoal = async (req, res) => {
              ON DUPLICATE KEY UPDATE amount = amount + VALUES(amount)`,
             [allocation.id, userId, goalId, amount]
         );
+        await recordMovement(connection, userId, null, goalId, amount);
         const remainingSavingsAmount = Math.max(
             Number(allocation.savings_amount) - currentContributions - amount,
             0
@@ -413,6 +415,15 @@ exports.allocateSavingsToGoals = async (req, res) => {
                  ON DUPLICATE KEY UPDATE amount = VALUES(amount)`,
                 [allocation.id, userId, item.goalId, item.amount]
             );
+            if (update.delta !== 0) {
+                await recordMovement(
+                    connection,
+                    userId,
+                    update.delta < 0 ? item.goalId : null,
+                    update.delta > 0 ? item.goalId : null,
+                    Math.abs(update.delta)
+                );
+            }
             item.currentAmount = currentAmount;
         }
 
@@ -609,6 +620,7 @@ exports.transferGoalAmount = async (req, res) => {
             'UPDATE savings_goals SET current_amount = ?, updated_at = NOW() WHERE id = ? AND user_id = ?',
             [targetCurrent, targetGoalId, userId]
         );
+        await recordMovement(connection, userId, sourceGoalId, targetGoalId, amount);
 
         const [allocationRows] = await connection.query(
             `SELECT id
@@ -684,23 +696,38 @@ exports.transferGoalAmount = async (req, res) => {
 
 // DELETE GOAL
 exports.deleteGoal = async (req, res) => {
+    let connection;
     try {
         const userId = req.user.id;
         const goalId = req.params.id;
 
-        const [result] = await db.query(
-            `DELETE FROM savings_goals
-             WHERE id = ?
-             AND user_id = ?`,
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+        const [goals] = await connection.query(
+            `SELECT id, current_amount
+             FROM savings_goals
+             WHERE id = ? AND user_id = ?
+             FOR UPDATE`,
             [goalId, userId]
         );
 
-        if (result.affectedRows === 0) {
+        if (goals.length === 0) {
+            await connection.rollback();
             return res.status(404).json({
                 success: false,
                 message: "Savings goal not found"
             });
         }
+
+        const balance = Number(goals[0].current_amount);
+        if (balance > 0) {
+            await recordMovement(connection, userId, Number(goalId), null, balance);
+        }
+        await connection.query(
+            'DELETE FROM savings_goals WHERE id = ? AND user_id = ?',
+            [goalId, userId]
+        );
+        await connection.commit();
 
         res.json({
             success: true,
@@ -708,11 +735,18 @@ exports.deleteGoal = async (req, res) => {
         });
 
     } catch (error) {
+        if (connection) {
+            try {
+                await connection.rollback();
+            } catch (_) {}
+        }
         console.error(error);
 
         res.status(500).json({
             success: false,
             message: "Server error"
         });
+    } finally {
+        if (connection) connection.release();
     }
 };

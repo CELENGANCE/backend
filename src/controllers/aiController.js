@@ -10,7 +10,10 @@ const {
     calculateAllocation,
     parseAiResponse
 } = require('../services/allocationService');
-const { createUserNotification } = require('../services/notificationService');
+
+function isAiTokenBudgetError(error) {
+    return error && error.code === 'AI_TOKEN_BUDGET_EXCEEDED';
+}
 
 async function persistMonthlyAllocation(
     userId,
@@ -131,28 +134,14 @@ exports.extractReceiptTransaction = async (req, res) => {
         );
         categories = categoryRows.map((row) => row.name);
     } catch (error) {
-        console.error('Receipt category lookup error:', error.message);
-        return res.status(500).json({
-            success: false,
-            message: 'Could not load expense categories'
-        });
-    }
+        console.error('AI analysis error:', error);
+        const tokenBudgetExceeded = isAiTokenBudgetError(error);
 
-    if (categories.length === 0) {
-        return res.status(503).json({
+        return res.status(tokenBudgetExceeded ? 413 : 500).json({
             success: false,
-            message: 'No expense categories are available'
-        });
-    }
-
-    try {
-        const data = await extractReceiptWithAI(receiptText.trim(), categories);
-        return res.status(200).json({ success: true, data });
-    } catch (error) {
-        console.error('Receipt extraction error:', error.message);
-        return res.status(502).json({
-            success: false,
-            message: 'Could not extract transaction details from this receipt'
+            message: tokenBudgetExceeded
+                ? error.message
+                : 'Failed to analyze financial data with AI'
         });
     }
 };
@@ -428,7 +417,9 @@ exports.getFinancialAdvice = async (req, res) => {
             });
         } catch (error) {
             console.error('AI insight generation failed:', error);
-            aiError = 'AI analysis is temporarily unavailable';
+            aiError = isAiTokenBudgetError(error)
+                ? error.message
+                : 'AI analysis is temporarily unavailable';
         }
 
         const aiQuality = extractAiAllocationQuality(aiInsights);
@@ -573,17 +564,22 @@ exports.chatBot = async (req, res) => {
     } catch (error) {
 
         console.error(error);
+        const tokenBudgetExceeded = isAiTokenBudgetError(error);
 
-        res.status(500).json({
+        res.status(tokenBudgetExceeded ? 413 : 500).json({
             success: false,
-            message: "Chatbot error"
+            message: tokenBudgetExceeded ? error.message : "Chatbot error"
         });
 
     }
 };
 exports.extractReceipt = async (req, res) => {
     try {
+                console.log("=== OCR START ===");
+
         const { image_base64, mime_type } = req.body;
+        console.log("Image exists:", !!image_base64);
+
 
         if (!image_base64) {
             return res.status(400).json({
@@ -596,6 +592,8 @@ exports.extractReceipt = async (req, res) => {
             image_base64,
             mime_type || 'image/jpeg'
         );
+        console.log("OCR RESULT:");
+        console.log(rawResult);
 
         let transaction;
         try {
@@ -606,6 +604,8 @@ exports.extractReceipt = async (req, res) => {
                     .replace(/```$/i, '')
             );
         } catch (error) {
+                console.error("OCR ERROR:");
+                console.error(error);
             return res.status(502).json({
                 success: false,
                 message: 'AI could not parse the receipt'
@@ -625,9 +625,12 @@ exports.extractReceipt = async (req, res) => {
         });
     } catch (error) {
         console.error('Receipt extraction error:', error);
-        return res.status(500).json({
+        const tokenBudgetExceeded = isAiTokenBudgetError(error);
+        return res.status(tokenBudgetExceeded ? 413 : 500).json({
             success: false,
-            message: 'Failed to read receipt'
+            message: tokenBudgetExceeded
+                ? error.message
+                : 'Failed to read receipt'
         });
     }
 };
