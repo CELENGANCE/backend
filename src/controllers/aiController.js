@@ -560,7 +560,6 @@ exports.chatBot = async (req, res) => {
 };
 exports.extractReceipt = async (req, res) => {
     try {
-                console.log("=== OCR START ===");
 
         const { image_base64, mime_type } = req.body;
         console.log("Image exists:", !!image_base64);
@@ -577,17 +576,16 @@ exports.extractReceipt = async (req, res) => {
             image_base64,
             mime_type || 'image/jpeg'
         );
-        console.log("OCR RESULT:");
+        
         console.log(rawResult);
 
         let transaction;
         try {
-            transaction = JSON.parse(
-                rawResult
-                    .trim()
-                    .replace(/^```json\s*/i, '')
-                    .replace(/```$/i, '')
-            );
+            const cleanedResult = rawResult
+                .trim()
+                .replace(/^```(?:json)?\s*/i, '')
+                .replace(/\s*```$/i, '');
+            transaction = JSON.parse(cleanedResult);
         } catch (error) {
                 console.error("OCR ERROR:");
                 console.error(error);
@@ -603,6 +601,23 @@ exports.extractReceipt = async (req, res) => {
         );
         transaction.suggested_type =
             transaction.suggested_type === 'income' ? 'income' : 'expense';
+        const categoryAliases = {
+            food: 'Food',
+            makanan: 'Food',
+            transportation: 'Transportation',
+            transportasi: 'Transportation',
+            entertainment: 'Entertainment',
+            hiburan: 'Entertainment',
+            shopping: 'Shopping',
+            belanja: 'Shopping',
+            bills: 'Bills',
+            salary: 'Salary',
+            gaji: 'Salary',
+            other: 'Other'
+        };
+        transaction.category =
+            categoryAliases[String(transaction.category || '').toLowerCase()] ||
+            'Other';
 
         return res.json({
             success: true,
