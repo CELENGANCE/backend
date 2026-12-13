@@ -2,6 +2,10 @@ CREATE TABLE IF NOT EXISTS users (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
     email VARCHAR(255) NOT NULL UNIQUE,
+<<<<<<< HEAD
+=======
+    google_id VARCHAR(255) NULL UNIQUE,
+>>>>>>> f9b77609ffc6d6dff82748d8aadca335be072b4e
     password VARCHAR(255) NOT NULL,
     onboarding_completed TINYINT(1) NOT NULL DEFAULT 1,
     role ENUM('user', 'admin') NOT NULL DEFAULT 'user',
