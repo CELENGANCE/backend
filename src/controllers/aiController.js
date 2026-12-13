@@ -1,12 +1,10 @@
 const db = require('../config/database');
 const { analyzePersonality } = require('../services/personalityService');
-const { analyzeFinancialSituation } = require('../services/financialService');
 const {
-    analyzeWithAI,
-    chatWithAI,
-    extractTransactionFromReceipt,
-    extractReceiptTransaction: extractReceiptWithAI
-} = require('../services/aiService');
+    analyzeFinancialSituation,
+    calculateFinancialHealthScore
+} = require('../services/financialService');
+const { analyzeWithAI, chatWithAI, extractTransactionFromReceipt } = require('../services/aiService');
 const { extractAiAllocationQuality } = require('../services/aiReviewService');
 const {
     calculateAllocation,
@@ -673,6 +671,69 @@ exports.getPersonalityAnalysis = async (req, res) => {
         res.status(500).json({
             success: false,
             message: "Personality analysis failed"
+        });
+    }
+};
+exports.getFinancialHealth = async (req, res) => {
+    try {
+        const userId = req.user.id;
+
+        const [summaryRows] = await db.query(
+            `SELECT type, COALESCE(SUM(amount), 0) AS total
+             FROM transactions
+             WHERE user_id = ?
+             GROUP BY type`,
+            [userId]
+        );
+
+        const income = Number(
+            summaryRows.find(
+                row => row.type === 'income'
+            )?.total || 0
+        );
+
+        const expense = Number(
+            summaryRows.find(
+                row => row.type === 'expense'
+            )?.total || 0
+        );
+
+        const [goals] = await db.query(
+            `SELECT *
+             FROM savings_goals
+             WHERE user_id = ?`,
+            [userId]
+        );
+
+        const analysis =
+            analyzeFinancialSituation({
+                income,
+                expenses: expense,
+                goals
+            });
+
+        const health =
+            calculateFinancialHealthScore(
+                analysis
+            );
+
+        return res.status(200).json({
+            success: true,
+            data: {
+                ...health,
+                financial_status:
+                    analysis.financial_status
+            }
+        });
+
+    } catch (error) {
+
+        console.error(error);
+
+        return res.status(500).json({
+            success: false,
+            message:
+                'Failed to generate financial health'
         });
     }
 };
