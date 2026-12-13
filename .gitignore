@@ -1,0 +1,42 @@
+# === LOGS ===
+# Mengabaikan semua file log agar tidak mengotori repository
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+
+# === DEPENDENCIES ===
+# Mengabaikan folder package/library pihak ketiga (karena ukurannya sangat besar)
+node_modules/
+/jspm_packages/
+vendor/
+.pnpm-store/
+
+# === ENVIRONMENT VARIABLES ===
+# WAJIB DIABAIKAN: Berisi password database, API key, dan token rahasia
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.env
+
+# === OPERATING SYSTEM WASTES ===
+# File sampah otomatis dari Windows dan macOS
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# === IDE & EDITORS ===
+# Konfigurasi aplikasi editor lokal Anda
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
