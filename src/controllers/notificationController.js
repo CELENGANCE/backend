@@ -1,5 +1,32 @@
 const db = require('../config/database');
-const { ensureNotificationsTable } = require('../services/notificationService');
+const {
+    ensureNotificationsTable,
+    subscribeToNotifications,
+    publishNotification
+} = require('../services/notificationService');
+
+exports.streamNotifications = async (req, res) => {
+    try {
+        await ensureNotificationsTable();
+        res.status(200);
+        res.set({
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no'
+        });
+        res.flushHeaders?.();
+        res.write(': connected\n\n');
+        subscribeToNotifications(req.user.id, res);
+    } catch (error) {
+        console.error('Notification stream error:', error);
+        if (!res.headersSent) {
+            res.status(500).json({ success: false, message: 'Failed to open notification stream' });
+        } else {
+            res.end();
+        }
+    }
+};
 
 exports.listNotifications = async (req, res) => {
     try {
@@ -44,15 +71,20 @@ exports.createAnnouncement = async (req, res) => {
              VALUES (?, ?, 'announcement', 'all_users', ?)`,
             [title, message, req.user.id]
         );
+        const notification = {
+            id: result.insertId,
+            title,
+            body: message,
+            source: 'announcement',
+            target: 'all_users',
+            category: 'Sistem',
+            action: 'announcements',
+            created_at: new Date().toISOString()
+        };
+        publishNotification(null, notification);
         res.status(201).json({
             success: true,
-            data: {
-                id: result.insertId,
-                title,
-                body: message,
-                source: 'announcement',
-                target: 'all_users'
-            }
+            data: notification
         });
     } catch (error) {
         console.error('Announcement create error:', error);

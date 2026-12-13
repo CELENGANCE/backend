@@ -1,5 +1,35 @@
 const db = require('../config/database');
 
+const notificationClients = new Map();
+
+function subscribeToNotifications(userId, response) {
+    const normalizedUserId = String(userId);
+    const clients = notificationClients.get(normalizedUserId) || new Set();
+    clients.add(response);
+    notificationClients.set(normalizedUserId, clients);
+
+    const heartbeat = setInterval(() => {
+        if (!response.writableEnded && !response.destroyed) response.write(': keep-alive\n\n');
+    }, 25000);
+
+    response.on('close', () => {
+        clearInterval(heartbeat);
+        clients.delete(response);
+        if (clients.size === 0) notificationClients.delete(normalizedUserId);
+    });
+}
+
+function publishNotification(userId, notification) {
+    const recipients = userId == null
+        ? [...notificationClients.values()].flatMap((clients) => [...clients])
+        : [...(notificationClients.get(String(userId)) || [])];
+    const event = `data: ${JSON.stringify(notification)}\n\n`;
+
+    for (const response of recipients) {
+        if (!response.writableEnded && !response.destroyed) response.write(event);
+    }
+}
+
 async function ensureNotificationsTable() {
     await db.query(
         `CREATE TABLE IF NOT EXISTS notifications (
@@ -41,15 +71,27 @@ async function ensureNotificationsTable() {
 
 async function createUserNotification(userId, { title, body, category, action }) {
     await ensureNotificationsTable();
-    await db.query(
+    const [result] = await db.query(
         `INSERT INTO notifications
             (title, body, source, target, category, action, user_id)
          VALUES (?, ?, 'system', ?, ?, ?, ?)`,
         [title, body, `user:${userId}`, category, action, userId]
     );
+    publishNotification(userId, {
+        id: result.insertId,
+        title,
+        body,
+        source: 'system',
+        target: `user:${userId}`,
+        category,
+        action,
+        created_at: new Date().toISOString()
+    });
 }
 
 module.exports = {
     ensureNotificationsTable,
-    createUserNotification
+    createUserNotification,
+    subscribeToNotifications,
+    publishNotification
 };
