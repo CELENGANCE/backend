@@ -415,15 +415,9 @@ exports.allocateSavingsToGoals = async (req, res) => {
                  ON DUPLICATE KEY UPDATE amount = VALUES(amount)`,
                 [allocation.id, userId, item.goalId, item.amount]
             );
-            if (update.delta !== 0) {
-                await recordMovement(
-                    connection,
-                    userId,
-                    update.delta < 0 ? item.goalId : null,
-                    update.delta > 0 ? item.goalId : null,
-                    Math.abs(update.delta)
-                );
-            }
+            // Monthly goal allocations are tracked by ai_goal_contributions.
+            // They must not depend on the optional savings movement history
+            // table being present in a deployed database.
             item.currentAmount = currentAmount;
         }
 
@@ -432,12 +426,18 @@ exports.allocateSavingsToGoals = async (req, res) => {
         for (const item of normalized) {
             const goal = goalsById.get(item.goalId);
             if (item.currentAmount >= Number(goal.target_amount)) {
-                await createUserNotification(userId, {
-                    title: 'Target tabungan tercapai',
-                    body: `Selamat! Target tabungan ${goal.name} sebesar Rp${Number(goal.target_amount).toLocaleString('id-ID')} telah tercapai.`,
-                    category: 'Target Tabungan',
-                    action: 'savings_goals'
-                });
+                try {
+                    await createUserNotification(userId, {
+                        title: 'Target tabungan tercapai',
+                        body: `Selamat! Target tabungan ${goal.name} sebesar Rp${Number(goal.target_amount).toLocaleString('id-ID')} telah tercapai.`,
+                        category: 'Target Tabungan',
+                        action: 'savings_goals'
+                    });
+                } catch (notificationError) {
+                    // The allocation is already committed. A notification
+                    // failure must not make the client retry a successful save.
+                    console.error('Could not create goal completion notification:', notificationError);
+                }
             }
         }
         return res.json({
