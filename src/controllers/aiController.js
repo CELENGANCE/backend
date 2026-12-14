@@ -15,6 +15,15 @@ function isAiTokenBudgetError(error) {
     return error && error.code === 'AI_TOKEN_BUDGET_EXCEEDED';
 }
 
+function parseReceiptAmount(value) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+        return Math.max(0, Math.round(value));
+    }
+    const digits = String(value ?? '').replace(/\D/g, '');
+    const amount = Number(digits);
+    return Number.isSafeInteger(amount) ? amount : 0;
+}
+
 async function persistMonthlyAllocation(
     userId,
     year,
@@ -607,7 +616,15 @@ exports.extractReceipt = async (req, res) => {
                 .trim()
                 .replace(/^```(?:json)?\s*/i, '')
                 .replace(/\s*```$/i, '');
-            transaction = JSON.parse(cleanedResult);
+            const jsonStart = cleanedResult.indexOf('{');
+            const jsonEnd = cleanedResult.lastIndexOf('}');
+            if (jsonStart < 0 || jsonEnd < jsonStart) {
+                throw new Error('Receipt response did not contain JSON');
+            }
+            transaction = JSON.parse(cleanedResult.slice(jsonStart, jsonEnd + 1));
+            if (!transaction || typeof transaction !== 'object' || Array.isArray(transaction)) {
+                throw new Error('Receipt response was not a JSON object');
+            }
         } catch (error) {
                 console.error("OCR ERROR:");
                 console.error(error);
@@ -617,10 +634,8 @@ exports.extractReceipt = async (req, res) => {
             });
         }
 
-        transaction.amount = Math.max(
-            0,
-            Math.round(Number(transaction.amount) || 0)
-        );
+        transaction.name = String(transaction.name || '').trim();
+        transaction.amount = parseReceiptAmount(transaction.amount);
         transaction.suggested_type =
             transaction.suggested_type === 'income' ? 'income' : 'expense';
         const categoryAliases = {
@@ -648,6 +663,12 @@ exports.extractReceipt = async (req, res) => {
     } catch (error) {
         console.error('Receipt extraction error:', error);
         const tokenBudgetExceeded = isAiTokenBudgetError(error);
+        if (error && error.code === 'AI_NOT_CONFIGURED') {
+            return res.status(503).json({
+                success: false,
+                message: 'AI receipt scanner is not configured on the server'
+            });
+        }
         return res.status(tokenBudgetExceeded ? 413 : 500).json({
             success: false,
             message: tokenBudgetExceeded
