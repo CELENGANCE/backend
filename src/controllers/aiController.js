@@ -566,6 +566,13 @@ exports.chatBot = async (req, res) => {
         console.error(error);
         const tokenBudgetExceeded = isAiTokenBudgetError(error);
 
+        if (error && error.code === 'AI_NOT_CONFIGURED') {
+            return res.status(503).json({
+                success: false,
+                message: 'AI assistant is not configured on the server'
+            });
+        }
+
         res.status(tokenBudgetExceeded ? 413 : 500).json({
             success: false,
             message: tokenBudgetExceeded ? error.message : "Chatbot error"
