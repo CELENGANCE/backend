@@ -10,9 +10,9 @@ const MAX_OUTPUT_TOKENS = {
 };
 
 function getClient() {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.AI_API_KEY;
     if (!apiKey) {
-        const error = new Error('AI is not configured. Set GEMINI_API_KEY in backend/.env');
+        const error = new Error('AI is not configured. Set AI_API_KEY in backend/.env');
         error.code = 'AI_NOT_CONFIGURED';
         throw error;
     }
