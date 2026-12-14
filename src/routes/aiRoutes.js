@@ -12,7 +12,7 @@ const {
 const router = express.Router();
 router.get('/advice', getFinancialAdvice);
 router.get('/personality', getPersonalityAnalysis);
-//router.get('/financial-health', getFinancialHealth);
+router.get('/financial-health', getFinancialHealth);
 router.post('/financial-analysis', analyzeFinance);
 router.post('/chat', chatBot);
 router.post('/receipt', extractReceiptTransaction);
