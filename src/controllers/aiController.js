@@ -428,6 +428,8 @@ exports.getFinancialAdvice = async (req, res) => {
             console.error('AI insight generation failed:', error);
             aiError = isAiTokenBudgetError(error)
                 ? error.message
+                : error && error.code === 'AI_NOT_CONFIGURED'
+                ? 'AI is not configured on the server. Set the DEEPSEEK_API_KEY environment variable.'
                 : 'AI analysis is temporarily unavailable';
         }
 
@@ -578,7 +580,7 @@ exports.chatBot = async (req, res) => {
         if (error && error.code === 'AI_NOT_CONFIGURED') {
             return res.status(503).json({
                 success: false,
-                message: 'AI assistant is not configured on the server'
+                message: 'DeepSeek is not configured on the server. Set DEEPSEEK_API_KEY.'
             });
         }
 
@@ -666,7 +668,7 @@ exports.extractReceipt = async (req, res) => {
         if (error && error.code === 'AI_NOT_CONFIGURED') {
             return res.status(503).json({
                 success: false,
-                message: 'AI receipt scanner is not configured on the server'
+                message: 'DeepSeek receipt scanning is not configured. Set DEEPSEEK_API_KEY.'
             });
         }
         return res.status(tokenBudgetExceeded ? 413 : 500).json({
