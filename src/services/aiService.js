@@ -151,6 +151,8 @@ Return only valid JSON with this exact structure:
 
 Rules:
 - amount must be a positive integer number with no currency symbols.
+- Use the final total paid (for example, Grand Total or Total Bayar), not a subtotal, item price, tax, or discount.
+- If the final total cannot be identified reliably, return amount 0 instead of guessing.
 - suggested_type must be either "expense" or "income".
 - choose the closest category: Food, Transportation, Entertainment, Shopping, Bills, Salary, or Other.
 - if a value cannot be found, use an empty string, 0, and confidence 0.
