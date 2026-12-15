@@ -34,7 +34,7 @@ exports.listNotifications = async (req, res) => {
         const [notifications] = await db.query(
             `SELECT id, title, body, source, target, category, action, created_at
              FROM notifications
-             WHERE target = 'all_users'
+             WHERE (target = 'all_users' AND source = 'announcement')
                 OR target = ?
              ORDER BY created_at DESC
              LIMIT 100`,

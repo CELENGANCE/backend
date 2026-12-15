@@ -1,10 +1,14 @@
 const db = require('../config/database');
 const { analyzePersonality } = require('../services/personalityService');
 const {
-    analyzeFinancialSituation,
-    calculateFinancialHealthScore
+    analyzeFinancialSituation
 } = require('../services/financialService');
-const { analyzeWithAI, chatWithAI, extractTransactionFromReceipt } = require('../services/aiService');
+const {
+    analyzeWithAI,
+    chatWithAI,
+    scoreFinancialHealthWithAI,
+    extractTransactionFromReceipt
+} = require('../services/aiService');
 const { extractAiAllocationQuality } = require('../services/aiReviewService');
 const {
     calculateAllocation,
@@ -13,6 +17,13 @@ const {
 
 function isAiTokenBudgetError(error) {
     return error && error.code === 'AI_TOKEN_BUDGET_EXCEEDED';
+}
+
+function getFinancialHealthCategory(score) {
+    if (score >= 90) return 'Excellent';
+    if (score >= 70) return 'Good';
+    if (score >= 50) return 'Fair';
+    return 'At Risk';
 }
 
 function parseReceiptAmount(value) {
@@ -773,23 +784,41 @@ exports.getFinancialHealth = async (req, res) => {
                 goals
             });
 
-        const health =
-            calculateFinancialHealthScore(
-                analysis
-            );
+        const score = await scoreFinancialHealthWithAI(analysis);
 
         return res.status(200).json({
             success: true,
             data: {
-                ...health,
-                financial_status:
-                    analysis.financial_status
+                score,
+                category: getFinancialHealthCategory(score),
+                financial_status: analysis.financial_status
             }
         });
 
     } catch (error) {
 
         console.error(error);
+
+        if (error && error.code === 'AI_NOT_CONFIGURED') {
+            return res.status(503).json({
+                success: false,
+                message: 'Financial health AI is not configured on the server.'
+            });
+        }
+
+        if (error && error.code === 'model_not_found') {
+            return res.status(503).json({
+                success: false,
+                message: 'The configured AI provider does not support the selected model.'
+            });
+        }
+
+        if (error && error.code === 'AI_INVALID_HEALTH_RESPONSE') {
+            return res.status(502).json({
+                success: false,
+                message: 'AI returned an invalid financial health score.'
+            });
+        }
 
         return res.status(500).json({
             success: false,
