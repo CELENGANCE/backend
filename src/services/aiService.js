@@ -1,7 +1,7 @@
 const OpenAI = require('openai');
 
-const AI_MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-v4.1-flash-1017';
-const AI_BASE_URL = process.env.DEEPSEEK_BASE_URL || 'https://api.cfrouter.my.id/v1';
+const AI_MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-flash';
+const AI_BASE_URL = process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
 const MAX_OUTPUT_TOKENS = {
     analysis: 800,
     chat: 600,
