@@ -587,7 +587,7 @@ exports.chatBot = async (req, res) => {
         if (error && error.code === 'model_not_found') {
             return res.status(503).json({
                 success: false,
-                message: 'Model AI tidak ditemukan. Periksa DEEPSEEK_MODEL pada konfigurasi Railway.'
+                message: 'Provider AI menolak nama model. Pastikan DEEPSEEK_MODEL didukung oleh DEEPSEEK_BASE_URL yang aktif di Railway.'
             });
         }
 
@@ -676,6 +676,12 @@ exports.extractReceipt = async (req, res) => {
             return res.status(503).json({
                 success: false,
                 message: 'DeepSeek receipt scanning is not configured. Set DEEPSEEK_API_KEY.'
+            });
+        }
+        if (error && error.code === 'model_not_found') {
+            return res.status(503).json({
+                success: false,
+                message: 'Provider AI menolak nama model. Pastikan DEEPSEEK_MODEL didukung oleh DEEPSEEK_BASE_URL yang aktif di Railway.'
             });
         }
         return res.status(tokenBudgetExceeded ? 413 : 500).json({
