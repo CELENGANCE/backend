@@ -584,6 +584,13 @@ exports.chatBot = async (req, res) => {
             });
         }
 
+        if (error && error.code === 'model_not_found') {
+            return res.status(503).json({
+                success: false,
+                message: 'Model AI tidak ditemukan. Periksa DEEPSEEK_MODEL pada konfigurasi Railway.'
+            });
+        }
+
         res.status(tokenBudgetExceeded ? 413 : 500).json({
             success: false,
             message: tokenBudgetExceeded ? error.message : "Chatbot error"

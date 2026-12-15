@@ -1,8 +1,6 @@
 const OpenAI = require('openai');
 
-// DeepSeek currently routes this official API model alias to
-// DeepSeek-V4.1-Flash-1017.
-const AI_MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-flash';
+const AI_MODEL = process.env.DEEPSEEK_MODEL || 'deepseek-v4.1-flash-1017';
 const AI_BASE_URL = process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com';
 const MAX_OUTPUT_TOKENS = {
     analysis: 800,
