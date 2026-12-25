@@ -23,7 +23,7 @@ module.exports = async (req, res, next) => {
 
     try {
         const [users] = await db.query(
-            'SELECT id, name, email, role, status FROM users WHERE id = ?',
+            'SELECT id, name, email, role, status, status_reason FROM users WHERE id = ?',
             [tokenUser.id]
         );
         if (users.length === 0) {
@@ -37,7 +37,9 @@ module.exports = async (req, res, next) => {
         if (user.status !== 'active') {
             return res.status(403).json({
                 success: false,
-                message: `This account is ${user.status}. Contact support for assistance.`
+                account_status: user.status,
+                status_reason: user.status_reason || null,
+                message: `Akun Anda ${user.status === 'suspended' ? 'ditangguhkan' : 'diblokir'}.${user.status_reason ? ` Alasan: ${user.status_reason}.` : ''} Hubungi dukungan untuk informasi lebih lanjut.`
             });
         }
 

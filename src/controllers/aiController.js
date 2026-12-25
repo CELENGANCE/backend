@@ -514,10 +514,19 @@ exports.chatBot = async (req, res) => {
         const userId = req.user.id;
         const { message } = req.body;
 
-        if (!message) {
+        if (typeof message !== 'string' || !message.trim() || message.length > 4000) {
             return res.status(400).json({
                 success: false,
-                message: "Message is required"
+                message: "Pesan wajib diisi dan maksimal 4000 karakter."
+            });
+        }
+
+        const normalizedMessage = message.toLowerCase();
+        const isInScope = /\b(celengance|celengan|finance|financial|money|budget|budgeting|saving|savings|expense|expenses|income|invest(?:ment|ing)?|transaction|cash ?flow|debt|utang|keuangan|finansial|uang|anggaran|budget|tabung(?:an)?|hemat|pengeluaran|pemasukan|investasi|transaksi|saldo|dana|cicilan|utang|tujuan|goal)\b/i.test(normalizedMessage);
+        if (!isInScope) {
+            return res.json({
+                success: true,
+                reply: 'Maaf, saya hanya bisa membantu pertanyaan seputar keuangan atau penggunaan Celengance. Silakan tanyakan tentang anggaran, tabungan, transaksi, atau fitur aplikasi.'
             });
         }
 

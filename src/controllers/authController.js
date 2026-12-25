@@ -82,7 +82,9 @@ exports.login = async (req, res) => {
         if (user.status && user.status !== 'active') {
             return res.status(403).json({
                 success: false,
-                message: `This account is ${user.status}. Contact support for assistance.`
+                account_status: user.status,
+                status_reason: user.status_reason || null,
+                message: `Akun Anda ${user.status === 'suspended' ? 'ditangguhkan' : 'diblokir'}.${user.status_reason ? ` Alasan: ${user.status_reason}.` : ''} Hubungi dukungan untuk informasi lebih lanjut.`
             });
         }
 
